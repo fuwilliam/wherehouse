@@ -1,8 +1,8 @@
 // The tables of one day: what's on the floor, and two weeks of paperwork. Every classic data problem is in here on purpose:
 // things without a sticker, scans beeped twice, sales with two payments, days without sales, items typed by hand.
 import { pick, type Rng } from '../contract'; import { tableSql, type Row } from '../sql';
-export interface Box { tag: number; item: string; sticker: string | null; arrived: string; shelf: number }
-export interface Order { slip: number; customer: string; item: string | null; qty: number; pay: number }
+export interface Box { tag: number; item: string; sticker: string | null; arrived: string; shelf: number; broken?: boolean; /** Put aside, see `holds`. */ held?: boolean }
+export interface Order { slip: number; customer: string; item: string | null; qty: number; pay: number; status?: string; sticker?: string | null; unit?: string; sent?: string }
 export interface Sale { receipt: number; customer: string; item: string; qty: number; price: number; sold: string }
 export interface Shipment { receipt: number; shipped: string }
 export interface Payment { receipt: number; amount: number }
@@ -13,24 +13,33 @@ export interface Kit { kit: string; item: string; qty: number }
 /** What was sent back, by receipt. */
 export interface Return { receipt: number; qty: number }
 export interface Supplier { item: string; supplier: string }
+/** Things that are put aside for someone. */
+export interface Hold { tag: number; customer: string }
 export interface Member { customer: string; since: string }
-export interface World { stock: Box[]; orders: Order[]; sales: Sale[]; shipments: Shipment[]; payments: Payment[]; scans: Scan[]; calls: Call[]; prices: Price[]; days: { day: string }[]; kits: Kit[]; suppliers: Supplier[]; returns: Return[]; members: Member[] }
+export interface World { stock: Box[]; orders: Order[]; sales: Sale[]; shipments: Shipment[]; payments: Payment[]; scans: Scan[]; calls: Call[]; prices: Price[]; days: { day: string }[]; kits: Kit[]; suppliers: Supplier[]; returns: Return[]; members: Member[]; holds: Hold[] }
 export type Table = keyof World;
 /** How many things one spot on a shelf holds. It grows with the warehouse. */
 export const deep = (w: World): number => (w as World & { deep?: number }).deep ?? 1;
+/** Today's surprises, and all that have shown up so far. */
+export const oddIn = (w: World): string[] => (w as World & { odd?: string[] }).odd ?? [], metIn = (w: World): string[] => (w as World & { met?: string[] }).met ?? [];
+/** Can this go out at all? */
+export const good = (b: Box) => !b.broken && !b.held;
 /** Who and what this week is about. The same all week, so queries can be used again. */
 export interface Cast { items: string[]; colors: string[]; customers: string[]; /** They order today but have no receipts. */ newcomers: string[]; kits: Kit[]; suppliers: Supplier[]; monday: string }
 
 export const ITEMS = ['duck', 'gnome', 'boombox', 'camera', 'clock', 'plant'], COLORS = ['red', 'blue', 'green', 'white'], CUSTOMERS = ['Rosa', 'Hotel Miro', 'Kai', 'Studio Nine', 'Cafe Lux', 'Mrs Okafor', 'Blue Door', 'Old Mill School'], DOORS = ['A', 'B', 'C', 'D', 'E', 'F'];
 const TYPES: Record<Table, Record<string, string>> = {
-  stock: { tag: 'integer', item: 'varchar', sticker: 'varchar', arrived: 'date', shelf: 'integer' }, orders: { slip: 'integer', customer: 'varchar', item: 'varchar', qty: 'integer', pay: 'integer' }, sales: { receipt: 'integer', customer: 'varchar', item: 'varchar', qty: 'integer', price: 'integer', sold: 'date' },
+  stock: { tag: 'integer', item: 'varchar', sticker: 'varchar', arrived: 'date', shelf: 'integer', broken: 'boolean' }, orders: { slip: 'integer', customer: 'varchar', item: 'varchar', qty: 'integer', pay: 'integer', status: 'varchar', sticker: 'varchar', unit: 'varchar', sent: 'varchar' }, sales: { receipt: 'integer', customer: 'varchar', item: 'varchar', qty: 'integer', price: 'integer', sold: 'date' },
   shipments: { receipt: 'integer', shipped: 'date' }, payments: { receipt: 'integer', amount: 'integer' }, scans: { scan: 'integer', tag: 'integer', door: 'varchar', scanned: 'timestamp' }, calls: { customer: 'varchar', item: 'varchar' },
   prices: { item: 'varchar', price: 'integer', since: 'date' }, days: { day: 'date' }, kits: { kit: 'varchar', item: 'varchar', qty: 'integer' },
-  suppliers: { item: 'varchar', supplier: 'varchar' }, returns: { receipt: 'integer', qty: 'integer' }, members: { customer: 'varchar', since: 'date' },
+  suppliers: { item: 'varchar', supplier: 'varchar' }, returns: { receipt: 'integer', qty: 'integer' }, members: { customer: 'varchar', since: 'date' }, holds: { tag: 'integer', customer: 'varchar' },
 };
+/** Columns that are only there from the day of their surprise on. */
+const LATER: Record<string, string> = { 'stock.broken': 'broken', 'orders.status': 'cancelled', 'orders.sticker': 'sticker', 'orders.unit': 'pair', 'orders.sent': 'changed' };
+export const columnsNow = (t: Table, met: string[] = []) => columnsOf(t).filter((c) => { const id = LATER[`${t}.${c}`]; return !id || met.includes(id); });
 export const columnsOf = (t: Table) => Object.keys(TYPES[t] ?? {}), TABLES = Object.keys(TYPES) as Table[], either = (xs: string[]) => (xs.length < 2 ? xs.join() : `${xs.slice(0, -1).join(', ')} or ${xs.at(-1)}`);
-/** `columns` leaves out what practice doesn't show yet. */
-export const worldSql = (w: World, tables: Table[], columns: Partial<Record<Table, string[]>> = {}) => tables.map((t) => tableSql(t, Object.fromEntries(Object.entries(TYPES[t]).filter(([c]) => columns[t]?.includes(c) ?? true)), w[t] as unknown as Row[])).join('; ');
+/** `columns` leaves out what practice doesn't show yet. Without it, only what no surprise has brought so far is left out. */
+export const worldSql = (w: World, tables: Table[], columns: Partial<Record<Table, string[]>> = {}) => tables.map((t) => tableSql(t, Object.fromEntries(Object.entries(TYPES[t]).filter(([c]) => (columns[t] ?? columnsNow(t, metIn(w))).includes(c))), (w[t] ?? []) as unknown as Row[])).join('; ');
 
 export function mix<T>(r: Rng, xs: readonly T[]): T[] { const a = [...xs]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 export const int = (r: Rng, from: number, to: number) => from + Math.floor(r() * (to - from + 1));
