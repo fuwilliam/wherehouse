@@ -2,6 +2,15 @@ name: Test and deploy
 on: { push: { branches: [main] }, pull_request: {}, workflow_dispatch: {} }
 permissions: { contents: read }
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy: { matrix: { part: [1, 2, 3, 4] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 23, cache: npm }
+      - run: npm ci
+      - run: "npx vitest run --shard=${{ matrix.part }}/4"
   build:
     runs-on: ubuntu-latest
     steps:
@@ -12,12 +21,12 @@ jobs:
         with: { node-version: 23, cache: npm }
       - run: python runtime/build.py
       - run: npm ci
-      - run: npm run build && npx tsc --noEmit -p . && npx vitest run && node runtime/test_fluff.mjs
+      - run: npm run build && npx tsc --noEmit -p . && node runtime/test_fluff.mjs
       - uses: actions/upload-pages-artifact@v3
         with: { path: dist }
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
-    needs: build
+    needs: [test, build]
     runs-on: ubuntu-latest
     permissions: { pages: write, id-token: write }
     environment: { name: github-pages, url: "${{ steps.d.outputs.page_url }}" }

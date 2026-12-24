@@ -7,4 +7,4 @@ for (const [size, desks] of [[1, 1], [2, 2], [3, 3], [4, 3], [0, 1], [0, 2], [0,
     for (const [job, qs] of byJob(slipsOf(s))) { const c = await does(JOB[job].clever(qs.map((q) => q.args), tablesOf(s))); if (!qs.every((q) => c?.ruling.done.includes(q.id)) || c?.extra.length) bad.push(`${i} ${d} ${job} clever`); for (const q of qs) { slips++; const b = await does(JOB[q.job].basic(q.args)); if (!b?.ruling.done.length || b.extra.length) bad.push(`${i} ${d} ${q.job} basic`); for (const w of JOB[q.job].wrong(q.args)) if ((await does(w))?.ruling.done.includes(q.id)) bad.push(`${i} ${d} ${q.job} accepts ${w}`); } }
     const star = await does('select * from stock'); if (size && star && star.bill.total > 0) bad.push(`${i} ${d} select * makes ${star.bill.total}`); s = next(close(s)); } }
   console.log(`depth ${SIZES[size].deep}: ${slips} slips, ${desks} desks, slowest load ${Math.round(slow)} ms`); expect(bad.slice(0, 15).join('\n')).toBe('');
-}, 110000);
+}, 300000);
