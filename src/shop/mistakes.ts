@@ -1,5 +1,5 @@
 /** Turns DuckDB's errors into what to do next. It reads the query as loose words, because a query with an error in it has no tree. */
-export interface Source { table: string; columns: string[] }
+export interface Source { table: string; columns: string[]; /** Columns it has, but not today. */ later?: string[]; /** Where a with step is written. */ frame?: number }
 interface Word { text: string; low: string; at: number; frame: number; clause: string }
 interface Frame { id: number; before: string; start: number; clause: string; seen: string[]; select: boolean; cases: number[]; when: boolean }
 interface Find { at: number; text: string }
@@ -70,7 +70,7 @@ interface Named extends Source { frame: number; as: string }
 function steps(words: Word[], tables: Source[]): Source[] {
   const out: Source[] = [];
   words.forEach((w, i) => { if (w.clause !== 'with' || !isName(w) || words[i + 1]?.low !== 'as') return; const k = words.findIndex((x, n) => n > i && x.text === '('), id = words[k + 1]?.frame; if (k < 0 || id === undefined) return; const list = words.filter((x) => x.frame === id && x.clause === 'select' && x.low !== 'select' && x.low !== 'distinct'), parts: Word[][] = [[]]; for (const x of list) if (x.text === ',') parts.push([]); else parts.at(-1)!.push(x);
-    out.push({ table: w.text, columns: parts.flatMap((p) => (p.at(-1)?.text === '*' ? (p.length > 1 ? sources(words, id, [...tables, ...out]).filter((s) => s.as === p[0].low) : sources(words, id, [...tables, ...out])).flatMap((s) => s.columns) : isName(p.at(-1)) ? [p.at(-1)!.text] : [])) }); });
+    out.push({ table: w.text, frame: id, columns: parts.flatMap((p) => (p.at(-1)?.text === '*' ? (p.length > 1 ? sources(words, id, [...tables, ...out]).filter((s) => s.as === p[0].low) : sources(words, id, [...tables, ...out])).flatMap((s) => s.columns) : isName(p.at(-1)) ? [p.at(-1)!.text] : [])) }); });
   return out;
 }
 /** What a select reads from, with the short names it gave them. */
@@ -82,6 +82,7 @@ const nearest = (name: string, xs: string[]) => xs.filter((x) => close(x.toLower
 
 /** `tables` are the ones in the room, `hidden` real ones that today doesn't need, `values` the words that belong in quotes. */
 export function whatNext(sql: string, message: string, tables: Source[], hidden: string[], values: string[]): string {
+  if (/^Start with select or with/.test(message)) { const w = /[a-z_]\w*/i.exec(sql.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, ' '))?.[0] ?? '', l = w.toLowerCase(), k = ['select', 'with'].find((k) => close(k, l) <= (k === 'with' ? 1 : 2) || [...k].sort().join() === [...l].sort().join()); return k && w ? `Is ${w} meant to be ${k}?` : message; }
   const { words, finds, open } = read(sql), first = message.replace(/^\w+ Error: /, '').split('\n')[0].trim(), at = pointer(sql, message), x = (re: RegExp) => re.exec(message)?.[1], known = [...tables, ...steps(words, tables)], has = (w: string) => words.some((y) => y.low === w); let w: string | undefined;
   const pointed = at === undefined ? undefined : words.find((y) => y.at >= at), quoted = values.find((v) => v.toLowerCase() === (x(/column "([^"]+)"/) ?? '').toLowerCase()); const bare = sql.replace(/'(?:[^']|'')*'/g, "''"); if (/[‘’“”`]/.test(bare)) return "Use straight single quotes, like 'duck'."; if (has('&&')) return 'Write and in place of &&.';
 
@@ -99,12 +100,14 @@ export function whatNext(sql: string, message: string, tables: Source[], hidden:
   const gone = x(/Referenced column "([^"]+)" not found/) ?? x(/does not have a column named "([^"]+)"/) ?? ((w = x(/^\s*(?:Binder Error: )?column "?(\w+)"? must appear in the GROUP BY/i)) && !known.some((k) => k.columns.includes(w!)) ? w : undefined);
   if (gone) {
     if (quoted) return `Put single quotes around it: '${quoted}'.`;
-    const uses = words.filter((y, i) => y.low === gone.toLowerCase() && words[i - 1]?.low !== 'as'), use = uses.find((y) => at !== undefined && y.at >= at) ?? uses[0], i = use ? words.indexOf(use) : -1, prefix = words[i - 1]?.text === '.' ? words[i - 2]?.text : undefined, made = words.findIndex((y, k) => y.low === gone.toLowerCase() && y.clause === 'select' && words[k - 1]?.low === 'as' && y.frame === use?.frame), from = use ? sources(words, use.frame, known) : [];
+    const uses = words.filter((y, i) => y.low === gone.toLowerCase() && words[i - 1]?.low !== 'as'), use = uses.find((y) => at !== undefined && y.at >= at) ?? uses[0], i = use ? words.indexOf(use) : -1, prefix = words[i - 1]?.text === '.' ? words[i - 2]?.text : undefined, made = words.findIndex((y, k) => y.low === gone.toLowerCase() && y.clause === 'select' && words[k - 1]?.low === 'as' && y.frame === use?.frame), from: (Source & { as?: string })[] = use ? sources(words, use.frame, known) : [];
     if (made >= 0 && use) { const comma = words.slice(0, made).findLastIndex((y) => y.text === ',' && y.frame === use.frame), over = words.slice(comma + 1, made).some((y) => y.low === 'over'); if (use.clause === 'on' || use.clause === 'join') return `${gone} is made in this select, so the join can't see it yet. Make it in a with step first.`; if (use.clause === 'where' && over) return `${gone} is made in this select, so where can't see it yet. Use qualify in place of where.`; if (prefix) return `${gone} is made in this select, so write it without ${prefix}.`; return `${gone} is made in this select, so ${label(use.clause)} can't see it yet. Make it in a with step first.`; }
-    const step = known.slice(tables.length).find((k) => k.columns.includes(gone)); if (step) return from.some((f) => f.table === step.table) ? `${gone} is in ${step.table}. Write ${from.find((f) => f.table === step.table)!.as}.${gone}.` : `${gone} is made in ${step.table}, so this select has to read from ${step.table}.`;
+    // A column that's written in a with step can still be missing in the table that step reads.
+    const early = (from.length ? from : tables as typeof from).filter((f) => !prefix || f.as === undefined || f.as === prefix.toLowerCase()).find((f) => f.later?.includes(gone.toLowerCase())); if (early) return `${early.table} has no ${gone} column yet. Leave it out for now.`;
+    const step = known.slice(tables.length).find((k) => k.frame !== use?.frame && k.columns.includes(gone)); if (step) return from.some((f) => f.table === step.table) ? `${gone} is in ${step.table}. Write ${from.find((f) => f.table === step.table)!.as}.${gone}.` : `${gone} is made in ${step.table}, so this select has to read from ${step.table}.`;
     if (/^(day|week|month|year)s?$/i.test(gone) && new RegExp(`\\w\\(\\s*${gone}\\s*,`, 'i').test(sql)) return `Put single quotes around it: '${gone.toLowerCase()}'.`;
     const list: Source[] = prefix ? from.filter((f) => f.as === prefix.toLowerCase()) : from, seen = list.length ? list : known, aliases = use?.clause === 'having' ? words.filter((y, k) => words[k - 1]?.low === 'as' && y.clause === 'select' && y.frame === use.frame).map((y) => y.text) : [], like = nearest(gone, [...seen.flatMap((s) => s.columns), ...aliases]); if (like) return `No column called ${gone}. Did you mean ${like}?`;
-    if (seen.length === 1) { const other = known.filter((k) => k.table !== seen[0].table && k.columns.includes(gone)); return `No column called ${gone} in ${seen[0].table}. ${other.length && other.length < 3 ? `It's in ${either(other.map((k) => k.table)).replace(' or ', ' and ')}.` : `Try ${either(seen[0].columns)}.`}`; } return `No column called ${gone}. ${seen.map((s) => `${s.table}: ${s.columns.join(', ')}.`).join(' ')}`;
+    if (seen.length === 1) { const other = known.filter((k) => k.table !== seen[0].table && k.frame !== use?.frame && k.columns.includes(gone)); return `No column called ${gone} in ${seen[0].table}. ${other.length && other.length < 3 ? `It's in ${either(other.map((k) => k.table)).replace(' or ', ' and ')}.` : `Try ${either(seen[0].columns)}.`}`; } return `No column called ${gone}. ${seen.map((s) => `${s.table}: ${s.columns.join(', ')}.`).join(' ')}`;
   }
 
   const over = words.find((y, i) => y.low === 'over' && ['where', 'on', 'having', 'group'].includes(y.clause) && words[i + 1]?.text === '(');

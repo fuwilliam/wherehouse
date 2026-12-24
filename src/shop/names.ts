@@ -28,5 +28,5 @@ export const loadedOf = (s: State): Partial<Record<Table, string[]>> => Object.f
 
 /** DuckDB's message as what to do next, with the names that do exist. */
 export function explain(s: State, sql: string, message: string): string {
-  const all = knownOf(s), c = castOf(s); return whatNext(sql, message, all, TABLES.filter((t) => !all.some((x) => x.table === t)), [...c.items, ...c.colors, ...c.customers]);
+  const all = knownOf(s), c = castOf(s); return whatNext(sql, message, all.map((t) => ({ ...t, later: columnsOf(t.table).filter((c) => !t.columns.includes(c)) })), TABLES.filter((t) => !all.some((x) => x.table === t)), [...c.items, ...c.colors, ...c.customers]);
 }
