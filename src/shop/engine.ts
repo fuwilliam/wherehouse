@@ -151,7 +151,7 @@ export const backCost = (n: number, size: { deep: number; pay: number } = SIZES[
 /** One line, or two if the pile got big enough to cost more. */
 function backLines(all: number, paid: number, size: { deep: number; pay: number }): Line[] { const p = backPrice(size), more = Math.max(0, paid - p.cheap); return [{ kind: 'back', text: `Put ${many(all - more, 'thing')} back`, amount: -backCost(paid - more, size) || 0 }, ...(more ? [{ kind: 'back' as const, text: `Put ${more} more back at $${p.pile}`, amount: -more * p.pile }] : [])]; }
 function bill(s: State, r: Ruling, found: Search): Bill {
-  const base = r.done.reduce((a, id) => a + payOf(s, slipsOf(s).find((x) => x.id === id)!), 0), n = r.done.length, rate = r.returned.length ? 0 : TOGETHER[Math.min(4, n)] + (has(s, 'bulk') && n > 1 ? BULK : 0), free = has(s, 'driver') ? Math.max(0, 6 * sizeOf(s).deep - s.today.returned) : 0;
+  const base = r.done.reduce((a, id) => a + payOf(s, slipsOf(s).find((x) => x.id === id)!), 0), n = r.done.length, rate = r.returned.length ? 0 : TOGETHER[Math.min(4, n)] + (has(s, 'bulk') && n > 1 ? BULK : 0), free = has(s, 'driver') ? Math.max(0, 6 - s.today.returned) : 0;
   const b = { slips: base, together: Math.round(base * rate), perks: has(s, 'early') && !s.used ? Math.round(base * 0.5) : 0, returns: s.day ? -backCost(r.returned.length - free, sizeOf(s)) || 0 : 0, search: -found.cost || 0, fresh: 0, style: 0 }, back = r.returned.length, shelves = found.searched.length;
   const lines: Line[] = [...r.done.map((id): Line => { const x = s.slips.find((y) => y.id === id)!; return { kind: 'slip', text: x.reward ? `${x.who} + tidy-up` : `${x.who}, ${briefOf(x)}`, amount: payOf(s, x) }; }), ...(b.together ? [{ kind: 'bonus' as const, text: `${n} slips at once`, amount: b.together }] : []), ...(b.perks ? [{ kind: 'bonus' as const, text: 'Early start', amount: b.perks }] : []), ...(shelves && s.day ? [{ kind: 'search' as const, text: `Searched ${shelves} ${shelves === 1 ? 'shelf' : 'shelves'} at $${searchOf(s)}`, amount: b.search }] : []), ...(back && s.day ? backLines(back, back - free, sizeOf(s)) : [])];
   return { ...b, lines, total: b.slips + b.together + b.perks + b.returns + b.search };
@@ -191,13 +191,13 @@ export function tidy(s: State, t: Tidy): State | string {
 }
 export { readTidy };
 /** Three upgrades to choose from after a day, never one you have. */
-export const offers = (s: State): Perk[] => (s.phase === 'closed' && s.day > 0 && s.day < 5 ? mix(makeRng(`${s.seed}:offer:${s.day}`), PERKS.filter((p) => !p.later || (s.week ?? 1) > 1)).filter((p) => s.perks.filter((x) => x === p.id).length < (p.most ?? 1)).slice(0, 3).map((p) => ({ ...p, cost: five(p.cost * sizeOf(s).pay), text: (p.id === 'lift' && s.perks.includes('lift') ? 'Another 20% off searching a shelf' : p.text).replace('first 6', `first ${6 * sizeOf(s).deep}`).replace('$8', `$${Math.round(8 * sizeOf(s).pay)}`) })) : []);
+export const offers = (s: State): Perk[] => (s.phase === 'closed' && s.day > 0 && s.day < 5 ? mix(makeRng(`${s.seed}:offer:${s.day}`), PERKS.filter((p) => !p.later || (s.week ?? 1) > 1)).filter((p) => s.perks.filter((x) => x === p.id).length < (p.most ?? 1)).slice(0, 3).map((p) => ({ ...p, cost: five(p.cost * sizeOf(s).pay), text: (p.id === 'lift' && s.perks.includes('lift') ? 'Another 20% off searching a shelf' : p.text).replace('$8', `$${Math.round(8 * sizeOf(s).pay)}`) })) : []);
 export const buy = (s: State, id: string): State => { const p = offers(s).find((x) => x.id === id); return p && s.money >= p.cost ? { ...s, money: s.money - p.cost, perks: [...s.perks, id] } : s; };
 /** The next slip in practice, the next morning, or the rent. */
 export function next(s: State): State {
   if (s.phase !== 'closed') return s; const clear = { used: 0, free: 0, done: [], gone: [], slips: [], sql: '', bill: undefined };
   if (!s.day) return s.step < LESSONS - 1 ? lesson({ ...s, ...clear, step: s.step + 1, phase: 'work', today: entry(0) }) : { ...newWeek(s.seed) };
-  const log = [...s.log, s.today]; if (s.day === 5) return { ...s, log, money: s.money - rentOf(s), phase: s.money >= rentOf(s) ? 'won' : 'lost' }; return morning({ ...s, ...clear, log, day: s.day + 1, phase: 'work', today: entry(s.day + 1) });
+  const log = [...s.log, s.today]; if (s.day === 5) return { ...s, log, rent: rentOf(s), money: s.money - rentOf(s), phase: s.money >= rentOf(s) ? 'won' : 'lost' }; return morning({ ...s, ...clear, log, day: s.day + 1, phase: 'work', today: entry(s.day + 1) });
 }
 const keep = (s: State): Monday => ({ money: s.money, perks: s.perks, stock: s.stock, layouts: s.layouts, nextBox: s.nextBox, vouchers: s.vouchers, found: s.found });
 /** Up to three ways to grow, right after paying the rent. One a week. */

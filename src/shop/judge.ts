@@ -40,7 +40,7 @@ export function rule(slips: Slip[], w: World, r: Result): Ruling {
     const want = wantOf(s, w); if (want.type === 'boxes') continue; const a = answers(want, r); if (a === undefined) continue; out.asks.push(s.id); if (a) { out.notes.push({ slip: s.id, text: a }); continue; }
     if (want.type === 'value' && want.key !== undefined && !r.rows.some((x) => r.columns.some((c) => same(cell(x[c]), want.key!)))) bare.push(s); else out.done.push(s.id);
   }
-  const many = out.done.length ? undefined : several(slips.map((s) => ({ id: s.id, want: wantOf(s, w) })), r); if (many) { out.asks = [...new Set([...out.asks, ...many.asks])]; out.done = many.done; out.notes = many.wrong.map((slip) => ({ slip, text: 'wrong answer' })); return out; }
+  const had = out.done, many = several(slips.map((s) => ({ id: s.id, want: wantOf(s, w) })), r); if (many) { out.asks = [...new Set([...out.asks, ...many.asks])]; out.done = [...new Set([...had, ...many.done])]; out.notes = (had.length ? [] : many.wrong).map((slip) => ({ slip, text: 'wrong answer' })); return out; }
   // A number without a name on it can only answer one question.
   if (bare.length) out.done.push(bare.sort((a, b) => b.pay - a.pay)[0].id);
   if (out.done.length) { out.notes = []; return out; }
