@@ -1,0 +1,4 @@
+import './theme.css';
+const Box = ({ x, y, s = 30 }: { x: number; y: number; s?: number }) => <g><rect x={x} y={y} width={s} height={26} rx="2" fill="#d9a466" /><rect x={x + s * 0.4} y={y} width={s * 0.2} height="8" fill="#fff" opacity=".35" /></g>;
+/** Boxes on a floor, a truck, one box on its way. */
+export default function Art() { return <svg class="gb-art" viewBox="0 0 260 132"><rect x="0" y="118" width="260" height="3" fill="#33414f" /><Box x={4} y={92} /><Box x={38} y={92} s={26} /><Box x={6} y={64} s={24} /><g transform="rotate(-12 92 36)"><Box x={78} y={26} /></g><rect x="112" y="38" width="96" height="66" rx="3" fill="#0b0f14" stroke="#e4ecf2" stroke-width="3" /><Box x={120} y={75} s={36} /><Box x={160} y={75} s={32} /><Box x={123} y={47} s={28} /><path d="M211 58h22l16 22v24h-38z" fill="#ffd23f" /><path d="M220 65h10l10 15h-20z" fill="#0b0f14" /><circle cx="136" cy="108" r="10" fill="#e4ecf2" /><circle cx="228" cy="108" r="10" fill="#e4ecf2" /></svg>; }

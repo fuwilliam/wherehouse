@@ -1,0 +1,5 @@
+import { expect, it } from 'vitest'; import { clause, paint, toBlank, word, wrap } from './edit';
+const S = 'select id\nfrom blocks';
+it('fills blanks one after another', () => { let e = word('select id,  as hour', 11, 11, 'row_number() over (partition by __ order by __)'); expect(e.sql.slice(e.from, e.to)).toBe('__'); for (const w of ['col', 'hp']) e = word(e.sql, e.from, e.to, w); expect(e.sql).toBe('select id, row_number() over (partition by col order by hp) as hour'); });
+it('spaces words, places clauses and wraps queries', () => { expect(word('order by hp', 11, 11, 'desc').sql).toBe('order by hp desc'); expect(clause(`${S}\norder by id`, 'where __').sql).toBe(`${S}\nwhere __\norder by id`); expect(clause(S, 'where __')).toEqual({ sql: `${S}\nwhere __`, from: 28, to: 30 }); expect(wrap(S).sql).toBe('with picked as (\n    select id\n    from blocks\n)\n\nselect\n    id,\n    __ as hour\nfrom picked'); expect(toBlank('abc', 2)).toEqual({ sql: 'abc', from: 2, to: 2 }); });
+it('paints every character once', () => { const q = "select 'it''s', count(*) -- note\nfrom blocks where hp > 1.5 and __"; expect(paint(q).map((b) => b.text).join('')).toBe(q); });

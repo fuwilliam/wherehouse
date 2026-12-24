@@ -1,0 +1,125 @@
+/** Turns DuckDB's errors into what to do next. It reads the query as loose words, because a query with an error in it has no tree. */
+export interface Source { table: string; columns: string[] }
+interface Word { text: string; low: string; at: number; frame: number; clause: string }
+interface Frame { id: number; before: string; start: number; clause: string; seen: string[]; select: boolean; cases: number[]; when: boolean }
+interface Find { at: number; text: string }
+
+const RANK: Record<string, number> = { select: 0, from: 1, join: 1, on: 1, where: 2, group: 3, having: 4, qualify: 5, order: 6, limit: 7 };
+const RESERVED = new Set(['select', 'from', 'where', 'group', 'order', 'having', 'qualify', 'limit', 'join', 'inner', 'left', 'right', 'full', 'cross', 'on', 'using', 'and', 'or', 'not', 'in', 'is', 'as', 'by', 'case', 'when', 'then', 'else', 'end', 'union', 'intersect', 'except', 'with', 'distinct', 'over', 'partition', 'between', 'like', 'null', 'desc', 'asc', 'all', 'outer', 'natural', 'semi', 'anti', 'offset']);
+const WINDOW = ['row_number', 'rank', 'dense_rank', 'ntile', 'lag', 'lead', 'first_value', 'last_value', 'nth_value', 'percent_rank', 'cume_dist'];
+const label = (k: string) => (k === 'group' || k === 'order' ? `${k} by` : k);
+const isName = (w?: Word) => !!w && /^[a-z_]/i.test(w.text) && !RESERVED.has(w.low), isText = (w?: Word) => !!w && w.text.startsWith("'");
+export const either = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} or ${xs.at(-1)}`);
+
+/** Every word with the part of the query it's in, plus the mistakes that show without running it. */
+function read(sql: string): { words: Word[]; finds: Find[]; open: number } {
+  const words: Word[] = [], finds: Find[] = [], raw = [...sql.matchAll(/--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'?|"[^"]*"?|[A-Za-z_]\w*|\d+(?:\.\d+)?|=>|=<|<=|>=|<>|!=|==|&&|\|\||::|[^\s\w]/g)].filter((m) => !/^(--|\/\*)/.test(m[0]) && m[0] !== ';');
+  let ids = 0; const fresh = (before: string, start: number): Frame => ({ id: ids++, before, start, clause: '', seen: [], select: false, cases: [], when: false }), stack = [fresh('', -1)], low = raw.map((m) => m[0].toLowerCase());
+  const say = (i: number, text: string) => finds.push({ at: raw[i]?.index ?? sql.length, text }), name = (i: number) => /^[a-z_]/.test(low[i] ?? '') && !RESERVED.has(low[i]);
+  for (let i = 0; i < raw.length; i++) {
+    const w = low[i], prev = low[i - 1] ?? '', next = low[i + 1] ?? '', f = stack.at(-1)!, push = () => words.push({ text: raw[i][0], low: w, at: raw[i].index, frame: f.id, clause: f.clause });
+    if (w === '(') { push(); if (next === 'partition' && prev !== 'over' && low[i - 2] !== 'window' && prev !== 'as') say(i, 'Write over before the bracket, like over (partition by item).'); stack.push(fresh(prev, i)); continue; }
+    if (w === ')') { if (f.cases.length) say(f.cases[0], 'The case needs an end after its last value.'); if (stack.length === 1) { say(i, "There's a closing bracket too many. Take this one out."); push(); break; } stack.pop(); words.push({ text: ')', low: ')', at: raw[i].index, frame: stack.at(-1)!.id, clause: stack.at(-1)!.clause }); continue; }
+    if (w === 'case') { f.cases.push(i); f.when = false; } if (w === 'when') f.when = true; if (w === 'then' && f.cases.length && !f.when) say(f.cases.at(-1)!, 'Write when after case.');
+    if (w === 'end' && prev !== 'as') { if (!f.cases.length) say(i, "There's an end without a case. Take it out."); else f.cases.pop(); }
+    if (['union', 'intersect'].includes(w) || (w === 'except' && f.clause !== 'select')) { if (f.seen.includes('limit') || f.seen.includes('order')) say(i, `Put brackets around each select, because the first one has its own ${f.seen.includes('limit') ? 'limit' : 'order by'}.`); f.seen = []; f.clause = ''; push(); continue; }
+    if (w === 'with' && !['', '('].includes(prev) && f.clause === 'with') say(i, 'Write with only once, at the top. After that a comma is enough.'); if (w === 'with') f.clause = 'with';
+    const clause = w in RANK && next !== '.' && prev !== '.' && !(w === 'on' && prev === 'distinct') && !(w === 'from' && prev === 'distinct' && ['is', 'not'].includes(low[i - 2])) && !(w === 'group' && prev === 'within') && !(['on', 'order'].includes(w) && prev === 'as');
+    if (clause && f.id && !f.select && w !== 'select' && f.start !== i - 1 && ['from', 'where', 'having', 'qualify', 'limit', 'group'].includes(w) && !['extract', 'substring', 'trim', 'filter'].includes(f.before) && f.clause !== 'with' && !f.seen.includes('from')) { say(i, `There's a closing bracket missing before ${label(w)}.`); push(); break; }
+    if (clause && f.before !== 'over') {
+      const rank = RANK[w], later = f.seen.find((k) => RANK[k] > rank);
+      if (w === 'qualify' && f.clause === 'select' && low.indexOf('from', i) > 0) { say(i, 'qualify goes after where, on its own. Leave it out here.'); push(); continue; }
+      if (w === 'qualify' && prev === 'where') say(i - 1, 'Take out the where. qualify goes on its own.');
+      else if (w === 'select' && f.seen.length) say(i, f.id ? "There's a closing bracket missing before select." : 'There are two selects here. Put the first one in a with step.');
+      else if (later && w !== 'on') say(i, `${w === 'join' ? 'The join' : label(w)} goes before ${label(later)}. Move it up.`);
+      else if (w === 'where' && f.seen.includes(w)) say(i, 'There are two wheres. Use and for the second one.'); else if (w === 'from' && f.seen.includes(w)) say(i, 'There are two froms. Use a join for the second table.'); else if (rank > 2 && f.seen.includes(w)) say(i, `${label(w)} is in here twice. Keep one.`);
+      if (w === 'select') { f.select = true; if (f.clause === 'with' && prev === ',') say(i - 1, 'Take out the comma before select.'); if (next === 'from') say(i, 'Say what to get after select. A * gets every column.'); if (next === 'top') say(i + 1, `Leave out top and put limit ${/^\d+$/.test(low[i + 2] ?? '') ? low[i + 2] : 2} at the end.`); if (f.id && !['', 'in', 'as', '(', ',', '=', 'exists', 'from', 'join', 'any', 'all', 'materialized', 'union', 'not', '<', '>', '<=', '>=', '<>', 'and', 'or', 'select', 'on', 'where', 'then', 'else', 'when', '+', '-', '*', '/', 'by'].includes(f.before) && name(f.start - 1) && f.start === i - 1 && f.clause !== 'with') { const outer = stack.at(-2)!; say(outer.clause === 'with' ? f.start : i, outer.clause === 'with' ? `Write as after ${raw[f.start - 1][0]}, like with ${raw[f.start - 1][0]} as (select ...).` : 'Put brackets around the inner select too.'); } }
+      f.clause = w; f.seen.push(w);
+    }
+    if (['group', 'order', 'partition'].includes(w) && next && next !== 'by' && next !== '.' && prev !== 'as' && prev !== '.' && !['from', 'join'].includes(prev)) say(i, `Write by after ${w}.`);
+    if (w === 'order' && (next === '.' || ['from', 'join'].includes(prev))) say(i, 'The table is called orders, with an s.');
+    if (w === 'as' && prev && RESERVED.has(next)) { if (f.clause === 'with' && next === 'select') say(i + 1, `Put brackets around the query in ${raw[i - 1][0]}.`); else if (['order', 'group', 'end', 'desc', 'asc', 'all', 'left', 'right', 'case'].includes(next) && low[i + 2] !== 'by') say(i + 1, `${next} is an SQL word. Pick another name.`); else say(i, 'Write a name after as.'); }
+    if (f.clause === 'with' && name(i) && prev === ')' && next === 'as') say(i, `Put a comma before ${raw[i][0]}.`);
+    if (w === 'over' && next !== '(' && !name(i + 1)) say(i, 'over needs brackets, like over (partition by item).'); if (w === 'over' && WINDOW.includes(prev)) say(i - 1, `Write ${prev}() with brackets.`);
+    if (w === 'join') {
+      if (next === 'on') say(i, 'Name the table to join before on.');
+      else if (name(i + 1) && !['cross', 'natural', 'positional'].includes(prev)) { let k = i + 2; if (low[k] === '.' ) k += 2; if (low[k] === 'as') k += 2; else if (name(k) && low[k + 1] !== '.') k++; if (!['on', 'using', 'join', 'inner', 'left', 'right', 'full', 'cross', '('].includes(low[k] ?? '')) say(i, `The join needs an on, like ${raw[i + 1][0] === 'stock' ? 'on orders.item = stock.item' : `on stock.item = ${raw[i + 1][0]}.item`}.`); }
+    }
+    if (w === 'using' && next !== '(') say(i, `using needs brackets, like using (${name(i + 1) ? next : 'item'}).`); if (w === 'on' && prev === 'distinct' && next !== '(') say(i, `distinct on needs brackets, like distinct on (${name(i + 1) ? next : 'item'}).`);
+    if (w === 'in' && next && next !== '(') say(i, "in needs brackets, like in ('duck', 'gnome').");
+    if (w === ',' && ['where', 'on', 'having'].includes(f.clause)) say(i, `Commas don't work in ${f.clause}. Use and, or put a list in brackets after in.`);
+    if (['and', 'or'].includes(w)) { if (['where', 'on', 'having', 'qualify'].includes(prev)) say(i, `Take out the ${w} after ${prev}.`); else if (['and', 'or'].includes(prev)) say(i, `Take out one of the two: ${prev} ${w}.`); else if (clauseEnds(next)) say(i, `Write a condition after ${w}, or take it out.`); }
+    if (w === 'is' && next && !['null', 'not', 'distinct', 'true', 'false', 'unknown'].includes(next)) say(i, 'Use = to compare with a value. is only goes with null.'); if (w === 'not' && prev === 'is' && next && !['null', 'distinct', 'true', 'false', 'unknown'].includes(next)) say(i - 1, 'Use <> in place of is not. is only goes with null.'); if (['left', 'right', 'full', 'inner', 'cross', 'outer'].includes(w) && prev !== 'as' && name(i + 1)) say(i, `Write join after ${w}.`); if (w === 'like' && name(i + 1)) say(i + 1, `Put single quotes around it, like '${raw[i + 1][0]}%'.`); if (w === 'not' && next.startsWith("'") && prev !== 'is') say(i, `Write <> before ${raw[i + 1][0]}.`); if (w === '=>' || w === '=<') say(i, `Turn that around: ${w === '=>' ? '>=' : '<='}.`);
+    if (['=', '<', '>', '<=', '>=', '<>', '!='].includes(w) && clauseEnds(next) && low[i + 2] !== '.') say(i, `Write a value after ${w}.`);
+    push();
+  }
+  const f = stack.at(-1)!; if (f.cases.length) say(f.cases[0], 'The case needs an end after its last value.');
+  const last = low.length - 1; if (stack.length === 1 && f.clause === 'with' && low[last] === ')') say(last, 'Now add a select that reads from the with step.');
+  return { words, finds, open: stack.length - 1 };
+}
+const clauseEnds = (w: string) => ['', 'where', 'group', 'order', 'having', 'qualify', 'limit', ')'].includes(w);
+
+/** Where DuckDB's ^ points, counted from the start of the query. It cuts long lines short. */
+function pointer(sql: string, m: string): number | undefined {
+  const x = /LINE (\d+): (.*)\n( *)\^/.exec(m); if (!x) return undefined; const lines = sql.split('\n'), n = +x[1] - 1, line = lines[n] ?? '', shown = x[2].replace(/^\.\.\./, '').replace(/\.\.\.$/, ''), cut = x[2].startsWith('...') ? 3 : 0, from = Math.max(0, line.indexOf(shown));
+  return lines.slice(0, n).reduce((a, l) => a + l.length + 1, 0) + from + x[3].length - `LINE ${x[1]}: `.length - cut;
+}
+
+interface Named extends Source { frame: number; as: string }
+/** The with steps and their columns, as far as they can be read. */
+function steps(words: Word[], tables: Source[]): Source[] {
+  const out: Source[] = [];
+  words.forEach((w, i) => { if (w.clause !== 'with' || !isName(w) || words[i + 1]?.low !== 'as') return; const k = words.findIndex((x, n) => n > i && x.text === '('), id = words[k + 1]?.frame; if (k < 0 || id === undefined) return; const list = words.filter((x) => x.frame === id && x.clause === 'select' && x.low !== 'select' && x.low !== 'distinct'), parts: Word[][] = [[]]; for (const x of list) if (x.text === ',') parts.push([]); else parts.at(-1)!.push(x);
+    out.push({ table: w.text, columns: parts.flatMap((p) => (p.at(-1)?.text === '*' ? (p.length > 1 ? sources(words, id, [...tables, ...out]).filter((s) => s.as === p[0].low) : sources(words, id, [...tables, ...out])).flatMap((s) => s.columns) : isName(p.at(-1)) ? [p.at(-1)!.text] : [])) }); });
+  return out;
+}
+/** What a select reads from, with the short names it gave them. */
+function sources(words: Word[], frame: number, known: Source[]): Named[] {
+  const own = words.filter((w) => w.frame === frame); return own.flatMap((w, i) => { if (!['from', 'join'].includes(w.low) && !(w.text === ',' && w.clause === 'from')) return []; const t = own[i + 1], s = known.find((k) => k.table.toLowerCase() === t?.low); if (!s) return []; const a = own[i + 2]?.low === 'as' ? own[i + 3] : own[i + 2]; return [{ ...s, frame, as: isName(a) ? a!.low : s.table.toLowerCase() }]; });
+}
+const close = (a: string, b: string) => { const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]); for (let j = 1; j <= b.length; j++) d[0][j] = j; for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[a.length][b.length]; };
+const nearest = (name: string, xs: string[]) => xs.filter((x) => close(x.toLowerCase(), name.toLowerCase()) <= (name.length > 4 ? 2 : 1)).sort((a, b) => close(a, name) - close(b, name))[0];
+
+/** `tables` are the ones in the room, `hidden` real ones that today doesn't need, `values` the words that belong in quotes. */
+export function whatNext(sql: string, message: string, tables: Source[], hidden: string[], values: string[]): string {
+  const { words, finds, open } = read(sql), first = message.replace(/^\w+ Error: /, '').split('\n')[0].trim(), at = pointer(sql, message), x = (re: RegExp) => re.exec(message)?.[1], known = [...tables, ...steps(words, tables)], has = (w: string) => words.some((y) => y.low === w); let w: string | undefined;
+  const pointed = at === undefined ? undefined : words.find((y) => y.at >= at), quoted = values.find((v) => v.toLowerCase() === (x(/column "([^"]+)"/) ?? '').toLowerCase()); const bare = sql.replace(/'(?:[^']|'')*'/g, "''"); if (/[‘’“”`]/.test(bare)) return "Use straight single quotes, like 'duck'."; if (has('&&')) return 'Write and in place of &&.';
+
+  if (/^Parser Error|syntax error/i.test(message)) {
+    if ((w = x(/Duplicate CTE name "?(\w+)/i))) return `Two with steps are called ${w}. Rename one.`; if (/unterminated quoted/i.test(message)) return "There's a quote missing. Each text needs one on both sides."; const found = finds.sort((a, b) => a.at - b.at)[0], typo = misspelt(words, at); if (typo && (!found || typo.at <= found.at)) return typo.text; if (found) return found.text; if (open > 0) return "There's a closing bracket missing.";
+    const i = pointed ? words.indexOf(pointed) : words.length, prev = words[i - 1]; if (!pointed || /end of input/.test(message)) { const last = words.at(-1); return last ? (last.low === 'limit' ? 'Write a number after limit.' : ['where', 'on', 'having', 'qualify'].includes(last.low) ? `Write a condition after ${last.low}${last.low === 'on' ? ', like stock.item = orders.item' : ', or take it out'}.` : `Finish the query. It stops after ${last.text}.`) : 'Write a query first.'; }
+    if (/^[\w']/.test(pointed.text) && !RESERVED.has(pointed.low) && prev && /[\w.)'*]$/.test(prev.text) && !RESERVED.has(prev.low)) return ['where', 'on', 'having', 'qualify'].includes(pointed.clause) ? `Write and before ${pointed.text}, or take it out.` : `Put a comma before ${pointed.text}, or take it out.`;
+    return prev ? `${pointed.text} can't come right after ${prev.text}. Check for a missing word or a typo.` : `A query starts with select or with. Take out ${pointed.text}.`;
+  }
+
+  const lost = x(/Table with name "?(\w+)"? does not exist/); if (lost) { if (lost.toLowerCase() === 'order') return 'The table is called orders, with an s.'; if (hidden.includes(lost)) return `You don't need ${lost} today. Try ${either(tables.map((t) => t.table))}.`; const like = nearest(lost, known.map((k) => k.table)); return `No table called ${lost}. ${like ? `Did you mean ${like}?` : `Try ${either(known.map((k) => k.table))}.`}`; }
+  const apart = x(/Referenced table "([^"]+)" not found/); if (apart) { const renamed = words.map((y) => y.frame).filter((f, i, a) => a.indexOf(f) === i).flatMap((f) => sources(words, f, known)).find((n) => n.table.toLowerCase() === apart.toLowerCase() && n.as !== n.table.toLowerCase()); if (renamed) return `${apart} is called ${renamed.as} in this query. Write ${renamed.as} in place of ${apart}.`; const real = known.find((k) => k.table.toLowerCase() === apart.toLowerCase()); return real ? `This select doesn't read ${real.table} yet. Add it with a join first.` : hidden.includes(apart) ? `You don't need ${apart} today. Try ${either(tables.map((t) => t.table))}.` : `No table called ${apart}. Try ${either(known.map((k) => k.table))}.`; }
+  if (/expression without FROM clause|because the FROM clause is missing/i.test(message)) { if (words.some((y, i) => y.low === 'limit' && words[i + 1] && !/^\d/.test(words[i + 1].text))) return 'Write a number after limit, like limit 2.'; const t = words.find((y) => known.some((k) => k.table.toLowerCase() === y.low)); return t && !has('from') ? `Write from before ${t.text}.` : 'Say which table to read, like from stock.'; }
+
+  const gone = x(/Referenced column "([^"]+)" not found/) ?? x(/does not have a column named "([^"]+)"/) ?? ((w = x(/^\s*(?:Binder Error: )?column "?(\w+)"? must appear in the GROUP BY/i)) && !known.some((k) => k.columns.includes(w!)) ? w : undefined);
+  if (gone) {
+    if (quoted) return `Put single quotes around it: '${quoted}'.`;
+    const uses = words.filter((y, i) => y.low === gone.toLowerCase() && words[i - 1]?.low !== 'as'), use = uses.find((y) => at !== undefined && y.at >= at) ?? uses[0], i = use ? words.indexOf(use) : -1, prefix = words[i - 1]?.text === '.' ? words[i - 2]?.text : undefined, made = words.findIndex((y, k) => y.low === gone.toLowerCase() && y.clause === 'select' && words[k - 1]?.low === 'as' && y.frame === use?.frame), from = use ? sources(words, use.frame, known) : [];
+    if (made >= 0 && use) { const comma = words.slice(0, made).findLastIndex((y) => y.text === ',' && y.frame === use.frame), over = words.slice(comma + 1, made).some((y) => y.low === 'over'); if (use.clause === 'on' || use.clause === 'join') return `${gone} is made in this select, so the join can't see it yet. Make it in a with step first.`; if (use.clause === 'where' && over) return `${gone} is made in this select, so where can't see it yet. Use qualify in place of where.`; if (prefix) return `${gone} is made in this select, so write it without ${prefix}.`; return `${gone} is made in this select, so ${label(use.clause)} can't see it yet. Make it in a with step first.`; }
+    const step = known.slice(tables.length).find((k) => k.columns.includes(gone)); if (step) return from.some((f) => f.table === step.table) ? `${gone} is in ${step.table}. Write ${from.find((f) => f.table === step.table)!.as}.${gone}.` : `${gone} is made in ${step.table}, so this select has to read from ${step.table}.`;
+    if (/^(day|week|month|year)s?$/i.test(gone) && new RegExp(`\\w\\(\\s*${gone}\\s*,`, 'i').test(sql)) return `Put single quotes around it: '${gone.toLowerCase()}'.`;
+    const list: Source[] = prefix ? from.filter((f) => f.as === prefix.toLowerCase()) : from, seen = list.length ? list : known, aliases = use?.clause === 'having' ? words.filter((y, k) => words[k - 1]?.low === 'as' && y.clause === 'select' && y.frame === use.frame).map((y) => y.text) : [], like = nearest(gone, [...seen.flatMap((s) => s.columns), ...aliases]); if (like) return `No column called ${gone}. Did you mean ${like}?`;
+    if (seen.length === 1) { const other = known.filter((k) => k.table !== seen[0].table && k.columns.includes(gone)); return `No column called ${gone} in ${seen[0].table}. ${other.length && other.length < 3 ? `It's in ${either(other.map((k) => k.table)).replace(' or ', ' and ')}.` : `Try ${either(seen[0].columns)}.`}`; } return `No column called ${gone}. ${seen.map((s) => `${s.table}: ${s.columns.join(', ')}.`).join(' ')}`;
+  }
+
+  const over = words.find((y, i) => y.low === 'over' && ['where', 'on', 'having', 'group'].includes(y.clause) && words[i + 1]?.text === '(');
+  if (/(WHERE|JOIN|ON|HAVING|GROUP BY).*cannot contain window|window functions are not allowed/i.test(message)) { if (over?.clause === 'on') return "The join can't use a window function. Make that number in a with step first."; if (over) return `Window functions go in qualify, after ${over.clause === 'where' ? 'where' : 'group by'}.`; const name = words.find((y, i) => y.clause === 'where' && words.some((z, k) => z.low === y.low && z.clause === 'select' && words[k - 1]?.low === 'as' && k !== i)); return `${name ? `${name.text} comes from a window function, so where can't use it.` : "where can't use a window function."} Use qualify in place of where.`; }
+  if (/cannot contain aggregates/i.test(message)) return words.some((y, i) => y.clause === 'on' && /^(count|sum|min|max|avg)$/.test(y.low) && words[i + 1]?.text === '(') ? "The join can't use a sum or count. Make it in a with step first." : 'Sums and counts go in having, after group by.'; if (/aggregate function calls cannot contain window/i.test(message)) return 'Do the window function in a with step first, then add it up.'; if (/aggregate function calls cannot be nested/i.test(message)) return 'Do the inner sum or count in a with step first.'; if (/at least one window function must appear/i.test(message)) return 'qualify needs a window function, like row_number(). Use where for plain columns.';
+  if ((w = x(/column "?(\w+)"? must appear in the GROUP BY/i))) return words.some((y, i) => y.text === '*' && y.clause === 'select' && ['select', ',', '.'].includes(words[i - 1]?.low)) ? 'With group by, name the columns after select, like item, count(*).' : has('group') ? `Add ${w} to group by, or put it in a sum or count.` : `Add group by ${w}, or take ${w} out of the select.`;
+  if ((w = x(/Ambiguous reference to column name "(\w+)"/i))) { const both = [...message.matchAll(/"(\w+\.\w+)"/g)].map((y) => y[1]); return `${w} is in more than one table. Write ${either(both)}.`; } if ((w = x(/Duplicate alias "(\w+)"/i))) return `${w} is in here twice. Give each one its own name, like ${w} as a.`;
+  if ((w = x(/Function with name "?(\w+)"? does not exist/i))) { if (WINDOW.includes(w.toLowerCase())) return `Write over after ${w}(), like ${w}() over (partition by item).`; const real = x(/Did you mean "(\w+)"/); return `No function called ${w}.${real && nearest(w, [real]) ? ` Did you mean ${real}?` : ' Check the spelling.'}`; }
+  if (/No function matches.*'(\w+)\(VARCHAR/i.test(message)) return `${x(/'(\w+)\(/)} needs numbers, and that column has words in it. Pick another column.`; if (/No function matches.*'[-+]\(DATE, (BIGINT|HUGEINT)\)/i.test(message)) return 'A date needs an int here. Write cast(row_number() over (...) as int).'; if (/No function matches.*\bDATE\b/i.test(message)) return 'One of those is a date. Compare it with a date, like date \'2026-03-01\'.'; if (/No function matches/i.test(message)) return "Those two can't go together. Check which columns are numbers and which are words.";
+  if ((w = x(/Could not convert string '([^']*)' to BOOL/i)) !== undefined) return `Write the column again before '${w}', like item = '${w}'.`; if (/Could not convert string '([^']*)' to (INT|BIGINT|DOUBLE|DECIMAL|HUGEINT)/i.test(message)) { const v = x(/string '([^']*)'/)!, i = words.findIndex((y) => y.text === `'${v}'`), column = isName(words[i - 2]) ? words[i - 2].text : 'That column'; return `${column} has numbers in it, so it can't be '${v}'. Pick another column.`; } if (/(invalid date|to DATE|date field value|timestamp field)/i.test(message)) return "Write dates like '2026-03-08'."; if (/Cannot compare values of type|Unimplemented type for cast/i.test(message)) return "Those two can't be compared. Check which columns are numbers, words or dates.";
+  if (/Subquery returns \d+ columns/i.test(message)) return 'The select in brackets has to return one column. Name just that one.'; if (/more than one row returned by a subquery/i.test(message)) return 'The select in brackets finds more than one row. Change the = to in.'; if (/Set operations can only apply/i.test(message)) return 'Both sides of the union need the same number of columns. Name them after select.';
+  return first;
+}
+/** `form` for `from` and the like, only near the place where DuckDB stopped. */
+function misspelt(words: Word[], at?: number): Find | undefined {
+  const KEY = ['from', 'where', 'select', 'group', 'order', 'limit', 'join', 'having', 'qualify', 'partition', 'inner'], i = at === undefined ? words.length : words.findIndex((w) => w.at >= at), near = (v: string) => (v.length < 4 || RESERVED.has(v) ? undefined : KEY.find((k) => k !== v && k.length === v.length && [...k].sort().join() === [...v].sort().join()) ?? KEY.find((k) => k.length > 4 && Math.abs(k.length - v.length) <= 1 && close(k, v) === 1 && v !== `${k}s`));
+  for (const w of [words[i - 2], words[i - 1], words[i]]) if (w && near(w.low)) return { at: w.at, text: `Is ${w.text} meant to be ${near(w.low)}?` }; return undefined;
+}

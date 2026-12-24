@@ -1,0 +1,5 @@
+/* Wherehouse: a warehouse floor, cardboard boxes and a truck. Boxes only have colors on days when color matters. */
+:root { --cream: #e4ecf2; --red: #ff5b4d; --blue: #3f8dff; --goldc: #ffc928; --mint: #3fdca0; --pink: #ff8fd0; }
+.gb-b { position: relative; display: grid; place-items: center; width: 100%; height: 100%; border-radius: 4px; background: var(--c, #d9a466); box-shadow: inset 0 -4px 0 #0003; color: #0b0f14; } .gb-b::before { content: ""; position: absolute; inset: 0 40% auto; height: 26%; background: #fff5; }
+.gb-b.red { --c: var(--red); } .gb-b.brown { --c: #d9a466; } .gb-b.blue { --c: var(--blue); } .gb-b.gold { --c: var(--goldc); } .gb-b.mint { --c: var(--mint); } .gb-b.pink { --c: var(--pink); }
+.gb-art { display: block; width: 260px; height: 132px; }

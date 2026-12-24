@@ -1,0 +1,211 @@
+// Wherehouse, the shop. Slips come in, a query fulfills them, they pay, and rent is due Friday.
+// Nothing in here talks to DuckDB or draws anything. The caller loads `tablesOf(s)`, gets the plan and the rows, and hands
+// them to `preview`. `play` with the same preview does it.
+import { makeRng, pick, type Rng } from '../contract'; import type { PlanNode, Result } from '../sql'; import { JOB, RAIL, many, plural, type Args, type Job } from './jobs'; import { rule, wantOf, type Packed, type Ruling, type Slip } from './judge'; import { cast, deep, delivery, int, mix, paperOn, papers, plus, scansOf, type Box, type Cast, type Order, type Papers, type Table, type World } from './world'; import { PER, SEARCH, planTidy, putAway, readTidy, search, shelvesOf, type Layouts, type Search, type Shelf, type Tidy, type TidyPlan } from './shelves';
+export const DAYS = ['Practice', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
+/** Money. A query costs a few dollars per shelf it searches, see shelves.ts. Things nobody ordered have to be put back. */
+export const START = 40, RENT = 550, RETURN = 3, /** Each one after the first few from the same query. */ PILE = 35, CART = 6, /** Things on the shelves each morning. */ STOCK = [12, 18, 18, 24, 24, 30], RUNS = 5, NEW = 25, PAY = [0, 45, 60, 90, 130], TOGETHER = [0, 0, 0.25, 0.5, 0.75], /** What the Bulk deal adds to that. */ BULK = 0.25;
+/** The warehouse grows in steps. `deep` is how many things one spot holds. Everything that costs or pays money goes up by `pay`. */
+export const SIZES = [{ deep: 1, pay: 1, cost: 0 }, { deep: 2, pay: 1.6, cost: 150 }, { deep: 4, pay: 2.5, cost: 600 }, { deep: 8, pay: 4, cost: 2000 }, { deep: 16, pay: 6.4, cost: 6000 }], /** Rent goes up a little every week you stay. */ CREEP = 0.08;
+const five = (x: number) => Math.round(x / 5) * 5, sizeOf = (s: State) => SIZES[s.size ?? 0];
+export const rentOf = (s: State) => five(RENT * sizeOf(s).pay * (1 + CREEP) ** ((s.week ?? 1) - 1));
+/** What searching one shelf costs today. */
+export const searchOf = (s: State) => (s.day ? Math.max(1, Math.round(SEARCH[s.day] * sizeOf(s).pay * (1 - 0.2 * s.perks.filter((p) => p === 'lift').length))) : 0);
+export interface Perk { id: string; name: string; text: string; cost: number; /** Only from the second week on. */ later?: true; /** How often you can buy it. */ most?: number }
+export const PERKS: Perk[] = [
+  { id: 'late', name: 'Open late', text: 'One more query a day', cost: 80 }, { id: 'bulk', name: 'Bulk deal', text: 'Another 25% when one query fills 2 slips or more', cost: 60 },
+  { id: 'driver', name: 'Friendly driver', text: 'Putting back the first 6 extras each day is free', cost: 30 }, { id: 'jar', name: 'Tip jar', text: '$8 extra per slip', cost: 60 }, { id: 'early', name: 'Early start', text: 'The first query of the day pays 50% more', cost: 60 },
+  { id: 'books', name: 'Bookkeeper', text: 'Slips that ask a question pay 25% more', cost: 50 }, { id: 'forklift', name: 'Forklift', text: 'Slips that need a box pay 25% more', cost: 50 }, { id: 'memory', name: 'Good memory', text: "A query that fills 3 slips doesn't count as one of your queries", cost: 70 },
+  { id: 'crew', name: 'Night crew', text: 'They tidy stock every night, the way you last did', cost: 90, later: true }, { id: 'lift', name: 'Forklift lane', text: 'Searching a shelf costs 20% less', cost: 80, later: true, most: 3 },
+];
+export const PERK = Object.fromEntries(PERKS.map((p) => [p.id, p]));
+
+// ---- the week
+type Plan = [job: string, howMany: number][];
+/** Orders on the rail each day, and how many of all of them come in late. */
+export const ORDERS = [0, 2, 2, 3, 3, 4], LATE = [0, 0, 0, 1, 1, 2], /** Tables a day may use besides `stock` and `orders`. */ TABLES = [0, 0, 1, 2, 2, 2];
+/** What else comes in each day. No kind comes twice in a week, and a day never needs many tables. */
+export function planWeek(r: Rng, twists: Twist[][], later = false): Plan[] {
+  const easy = ['count', 'bought', 'buyers', 'price', 'calls'], picks = ['except', 'combo'], hard = ['favorite', 'unshipped', 'owes', 'twice', 'door', 'quiet', 'kits'], top = ['passed', 'streak', 'complete'];
+  for (;;) { const from = [[], [later ? [...picks, 'color'] : ['color']], [picks, easy], [easy, hard], [[...picks, 'door', ...easy], hard], [hard, top]], days = from.map((xs) => xs.map((x) => pick(r, x))), all = days.flat(); if (new Set(all).size < all.length) continue;
+    if (days.every((d, n) => new Set([...d.flatMap((k) => JOB[k].tables), ...(twists[n].includes('again') ? ['sales'] : [])].filter((x) => x !== 'stock' && x !== 'orders')).size <= TABLES[n])) return days.map((d, n) => { const own = twists[n].filter((x) => x === 'oldest' || x === 'again') as string[]; return [...(n ? [['order', ORDERS[n] - own.length - (twists[n].includes('same') ? 1 : 0)] as Plan[0]] : []), ...own.map((x): Plan[0] => [x, 1]), ...d.map((x): Plan[0] => [x, 1])]; }); }
+}
+/** What's different about the orders today, so yesterday's query doesn't do it anymore. */
+export type Twist = 'oldest' | 'again' | 'same' | 'doubled';
+/** One new thing a day from Tuesday on, in another order every week. Friday brings an earlier one back. */
+export function twistsOf(seed: string): Twist[][] { const r = makeRng(`${seed}:twists`), first = pick(r, ['oldest', 'doubled'] as Twist[]), rest = mix(r, (['oldest', 'again', 'same', 'doubled'] as Twist[]).filter((x) => x !== first)); return [[], [], [first], [rest[0]], [rest[1]], [rest[2], pick(r, [first, rest[0], rest[1]])]]; }
+const orderLines = (slips: Slip[]): Order[] => slips.filter((s) => RAIL.includes(s.job)).flatMap((s) => s.args.lines!.map((l) => ({ slip: s.args.slip!, customer: s.who, ...l, item: s.job === 'again' ? null : l.item, pay: s.pay })));
+/** Whatever the picks are done in, there's enough left for the others, and always more of a thing than were ordered. */
+function enough(w: World, slips: Slip[]): boolean {
+  const claims: Set<number>[] = [], need = new Map<string, number>();
+  for (const s of slips) { const x = wantOf(s, w); if (x.type !== 'boxes') continue; if (s.args.lines) s.args.lines.forEach((l) => need.set(l.item, (need.get(l.item) ?? 0) + l.qty)); else claims.push(x.ids!); }
+  const all = claims.flatMap((c) => [...c]), taken = new Set(all), item = new Map(w.stock.map((b) => [b.tag, b.item])); if (all.length > taken.size) return false;
+  // The orders can't take everything another slip asks for, or it could never be done.
+  if (!claims.every((c) => { const kinds = [...new Set([...c].map((x) => item.get(x)!))]; return c.size > kinds.reduce((a, i) => a + (need.get(i) ?? 0), 0) || kinds.some((i) => !need.has(i)); })) return false;
+  return [...need].every(([item, n]) => { const have = w.stock.filter((b) => b.item === item); return have.length > n && have.filter((b) => !taken.has(b.tag)).length >= n; });
+}
+interface Week { cast: Cast; papers: Papers; plan: Plan[] }
+const weeks = new Map<string, Week>(), PAPER = new Set<Table>(['sales', 'shipments', 'payments', 'prices', 'calls', 'days', 'kits']);
+const bare = (p: Papers, c: Cast, today: string): World => ({ stock: [], orders: [], scans: [], kits: c.kits, ...paperOn(p, today) });
+/** A few different questions of one kind that are fair to ask, or fewer if there aren't that many. */
+function ask(r: Rng, job: string, n: number, w: World, c: Cast, taken: Args[] = []): Args[] { const j = JOB[job], out: Args[] = [], texts = new Set(taken.map(j.text)), said = new Set<unknown>(), value = (a: Args) => { const x = j.want(w, a); return x.type === 'value' ? x.is : a; }; for (let t = 0; t < 80 && out.length < n; t++) { const a = j.make(r, w, c, [...taken, ...out]); if (!texts.has(j.text(a)) && j.fair(w, a) && !said.has(value(a))) { texts.add(j.text(a)); said.add(value(a)); out.push(a); } } return out; }
+/** How many customers can say "the same as last time" and mean different things. */
+const lasts = (w: World, c: Cast) => new Set(c.customers.flatMap((x) => { const a = JOB.again.make(() => 0, w, { ...c, customers: [x] }, []); return JOB.again.fair(w, a) ? [a.lines![0].item] : []; })).size;
+/** The people, the paper and the kinds of slips for a week. Written again until every question about the paper has a fair version on its day. */
+export function weekOf(seed: string): Week {
+  const had = weeks.get(seed); if (had) return had; const [base, no] = seed.split('~'), nth = parseInt(no ?? '1') - 1, first = cast(makeRng(`${base}:week`)), c = { ...first, monday: plus(first.monday, 7 * nth) }, twists = twistsOf(seed), plan = planWeek(makeRng(`${seed}:plan`), twists, nth > 0), onPaper = (j: string) => JOB[j].tables.every((t) => PAPER.has(t));
+  for (let t = 0; t < 3000; t++) { const p = papers(makeRng(`${seed}:paper:${t}`), c, 401 + 60 * nth), ok = plan.every((day, n) => !n || day.filter(([j]) => !RAIL.includes(j)).every(([j, k]) => !onPaper(j) || ask(makeRng(`${seed}:try:${n}:${j}`), j, k, bare(p, c, plus(c.monday, n - 1)), c).length >= k) && lasts(bare(p, c, plus(c.monday, n - 1)), c) >= (twists[n].includes('again') ? 2 : 0)); if (ok) { const w = { cast: c, papers: p, plan }; if (weeks.size > 40) weeks.clear(); weeks.set(seed, w); return w; } }
+  throw new Error(`No fair week for ${seed}`);
+}
+const baseOf = (s: State) => s.seed.split('~')[0];
+/** The night crew files everything the way it was last tidied. */
+function crewed(s: State, stock: Box[], k: number): Box[] { const l = s.layouts.stock; if (!l || !s.perks.includes('crew')) return stock; const p = planTidy({ stock, deep: k } as unknown as World, s.layouts, { table: 'stock', how: l.how, by: l.by }); if (typeof p === 'string') return stock; const at = new Map(p.to.flatMap((xs, n) => xs.map((i) => [i, n + 1] as const))); return stock.map((b, i) => ({ ...b, shelf: at.get(i)! })).sort((a, b) => a.shelf - b.shelf); }
+/** Opens the shop: a delivery, and slips that can all be done whatever comes first, with no usual mistake right by luck. */
+function morning(s: State): State {
+  const { cast: c, papers: p, plan } = weekOf(s.seed), { deep: k0, pay: up } = sizeOf(s), n = s.day, today = plus(c.monday, n - 1), twists = twistsOf(s.seed)[n], jobs = plan[n].flatMap(([j, k]) => Array<string>(k).fill(j)), kinds = [...new Set(jobs)].sort((a, b) => Number(b === 'again') - Number(a === 'again'));
+  for (let t = 0; t < 1500; t++) {
+    const r = makeRng(`${s.seed}:day:${n}:${t}`), kept = t < 300 ? s.stock : mix(r, s.stock).slice(5 * k0).sort((a, b) => a.shelf - b.shelf), /* hardly anything sold: a few old things make room */ fresh = delivery(r, c, today, kept, STOCK[n] * k0, s.nextBox, [0, 3, 3, 4, 4, 5][n], twists.includes('again') ? JOB.again.make(r, bare(p, c, today), c, []).lines![0].item : undefined, k0), stock = crewed(s, putAway(kept, mix(r, fresh), s.layouts.stock, k0), k0), w = { stock, orders: [], kits: c.kits, scans: scansOf(baseOf(s), stock, makeRng), ...paperOn(p, today), deep: k0 } as World, slips: Slip[] = [], names = mix(r, c.customers); let ok = true;
+    // Everyone on the rail is someone else and wants something else, so a name is enough to tell the boxes apart.
+    const rail: Args[] = [], busy = new Set<string>(), slipNo = () => n * 10 + 41 + rail.length;
+    for (const id of kinds) { const all = Math.max(1, jobs.filter((j) => j === id).length), j = JOB[id], onRail = RAIL.includes(id), k = all; const qs = onRail ? [] : ask(r, id, k, w, c);
+      if (onRail) for (let i = 0; i < k; i++) { let a: Args | undefined; for (let u = 0; u < 30 && !a; u++) { const x = j.make(r, w, c, rail); if (j.fair(w, x) && stock.filter((b) => b.item === x.lines![0].item).length > x.lines![0].qty && !rail.some((y) => y.lines!.some((l) => l.item === x.lines![0].item)) && !(x.customer && busy.has(x.customer))) a = x; } if (!a) break; a.slip = slipNo(); rail.push(a); qs.push(a); }
+      if (qs.length < k) { ok = false; break; }
+      for (const args of qs) { const free = [...names, ...c.newcomers].filter((x) => !busy.has(x)), who = args.customer && onRail ? args.customer : onRail ? pick(r, free) : names[slips.length % names.length]; if (onRail) busy.add(who); slips.push({ id: slips.length + 1, job: id, who, pay: Math.round((PAY[j.level] * up * (0.9 + r() * 0.2)) / 5) * 5, args }); } }
+    if (!ok) continue; const plain = slips.filter((x) => x.job === 'order'), someone = [...names, ...c.newcomers].find((x) => !busy.has(x));
+    // Two customers want the same thing.
+    let twins: Slip[] = []; if (twists.includes('same')) { if (!someone) continue; const have = (x: Slip) => stock.filter((y) => y.item === x.args.lines![0].item).length, [a] = [...plain].sort((x, y) => have(y) - have(x)), b: Slip = { ...a, id: slips.length + 1, who: someone, args: { slip: slipNo(), lines: [{ item: a.args.lines![0].item, qty: 2 * k0 }] } }; twins = [a, b]; slips.push(b); }
+    // Some things are written down two times: for everything that's ordered, the ones a quick query would take first.
+    const doubled: number[] = []; if (twists.includes('doubled')) for (const x of slips) if (RAIL.includes(x.job)) { x.args.doubled = true; for (const l of x.args.lines!) { const all = stock.filter((b) => b.item === l.item); for (const b of [all[0], [...all].sort((p, q) => p.tag - q.tag)[0], [...all].sort((p, q) => (p.arrived < q.arrived ? -1 : 1))[0]]) if (!doubled.includes(b.tag)) doubled.push(b.tag); } }
+    w.orders = orderLines(slips);
+    // One catchy but not too hard slip on Tuesday pays with a tidy-up instead of money.
+    const prize = n === 2 ? slips.find((x) => JOB[x.job].kind === 'Pick' && JOB[x.job].level === 2 && !RAIL.includes(x.job)) : undefined; if (prize) { prize.reward = 'tidy'; prize.pay = five(prize.pay * 0.4); }
+    // What one slip asks for shouldn't happen to be exactly what some orders ask for.
+    if (slips.some((x) => { const a = wantOf(x, w); return a.type === 'boxes' && !RAIL.includes(x.job) && rule(slips, w, { columns: ['tag'], rows: [...a.ids!].map((tag) => ({ tag })) }).done.join() !== String(x.id); })) continue;
+    if (!enough(w, slips)) continue;
+    // A number without a name on it has to belong to one question only.
+    const said = slips.flatMap((x) => { const a = wantOf(x, w); return a.type === 'value' ? [a.is] : []; }); if (new Set(said).size < said.length) continue;
+    // From Wednesday on, some orders come in during the day.
+    mix(r, slips.filter((x) => RAIL.includes(x.job) && !twins.includes(x))).slice(0, LATE[n]).forEach((x) => { x.later = 2; }); const order = (x: Slip) => Number(!!x.later) * 100 + jobs.indexOf(x.job); slips.sort((a, b) => order(a) - order(b)).forEach((x, i) => { x.id = i + 1; });
+    return { ...s, stock, fresh: fresh.map((b) => b.tag), nextBox: s.nextBox + fresh.length, slips, doubled, rush: false };
+  }
+  throw new Error(`No fair day ${n} for ${s.seed}`);
+}
+/** Practice on a small floor: everything, one filter, one order by hand, and then three orders at once, which is when `orders` starts to help. */
+export const LESSONS = 5;
+function lesson(s: State): State {
+  const r = makeRng(`${s.seed}:practice:${s.step}`), { cast: c } = weekOf(s.seed), three = c.items.slice(0, 3), [a] = three, each = [2, 4, 2, 4, 4][s.step], kinds = mix(r, three.flatMap((i) => Array<string>(each).fill(i))), reds = new Set(mix(r, kinds.map((_, i) => i)).slice(0, 3)), stock = putAway([], kinds.map((item, i) => ({ tag: 11 + i, item, sticker: reds.has(i) ? 'red' : 'blue', arrived: plus(c.monday, -i - 1), shelf: 0 })));
+  const slip = (id: number, job: string, pay: number, args: Args): Slip => ({ id, job, who: c.customers[(s.step + id - 1) % 5], pay, args }), slips = s.step === 0 ? [slip(1, 'everything', 5, {})] : s.step === 1 ? [slip(1, 'shelf', 5, { shelf: 1 })] : s.step === 2 ? [slip(1, 'color', 10, { color: 'red' })] : s.step === 3 ? [slip(1, 'order', 10, { lines: [{ item: a, qty: 2 }], slip: 41 })] : three.map((item, i) => slip(i + 1, 'order', 5, { lines: [{ item, qty: 3 - (i % 2) }], slip: 42 + i }));
+  return { ...s, stock, fresh: [], slips, doubled: [] };
+}
+
+// ---- the run
+export interface Entry { day: number; done: { job: string; who: string; pay: number; sql: string }[]; missed: number; /** What the missed slips would have paid. */ lost: number; returned: number; /** What putting things back cost. */ back: number; /** Extra things that went to a slip's customer first. */ extra: Record<number, number>; best: number; runs: number; earned: number; searched: number; tidied: number }
+/** What one query did, line by line, for the receipt. */
+export interface Line { kind: 'slip' | 'bonus' | 'search' | 'back' | 'asked'; text: string; /** Missing for a question that hasn't been checked yet. */ amount?: number }
+export interface Bill { /** The receipt, line by line. The amounts add up to `total`. */ lines: Line[]; slips: number; together: number; perks: number; returns: number; search: number; fresh: number; style: number; total: number }
+/** What you get back if you can't pay the rent. */
+export type Monday = Pick<State, 'money' | 'perks' | 'stock' | 'layouts' | 'nextBox' | 'vouchers' | 'found'>;
+export interface State { v: 1; /** `abc`, then `abc~2` for the second week, and `abc~2.1` if that one is played again. */ seed: string; week?: number; /** Which of SIZES. */ size?: number; tries?: number; monday?: Monday; day: number; step: number; phase: 'work' | 'closed' | 'won' | 'lost'; money: number; runs: number; used: number; free: number; done: number[]; perks: string[]; slips: Slip[]; /** Tags that are in `stock` two times. */ doubled: number[]; /** Everything that was coming today is here. */ rush: boolean; /** Tables that were in a query so far. */ seen: Table[]; stock: Box[]; gone: Box[]; fresh: number[]; nextBox: number; layouts: Layouts; vouchers: number; sql: string; last: string; found: string[]; today: Entry; log: Entry[]; bill?: Bill }
+const entry = (day: number): Entry => ({ day, done: [], missed: 0, lost: 0, returned: 0, back: 0, extra: {}, best: 0, runs: 0, earned: 0, searched: 0, tidied: 0 });
+const has = (s: State, p: string) => s.perks.includes(p);
+/** The slips that are here. Some come in later in the day. */
+export const slipsOf = (s: State): Slip[] => s.slips.filter((x) => !x.later || s.rush || s.used >= x.later), openOf = (s: State): Slip[] => slipsOf(s).filter((x) => !s.done.includes(x.id)), jobOf = (x: Slip): Job => JOB[x.job], textOf = (x: Slip) => JOB[x.job].text(x.args), castOf = (s: State) => weekOf(s.seed).cast;
+/** The tables as they are now: boxes that went out are gone, and so are orders that were filled. */
+export function tablesOf(s: State): World { const w = truthOf(s); return s.doubled.length ? { ...w, stock: w.stock.flatMap((b) => (s.doubled.includes(b.tag) ? [b, b] : [b])) } : w; }
+/** What is really there, whatever was written down. */
+export function truthOf(s: State): World { const w = weekOf(s.seed); return { stock: s.stock, orders: orderLines(openOf(s)), kits: w.cast.kits, scans: scansOf(baseOf(s), [...s.stock, ...s.gone], makeRng), ...paperOn(w.papers, dateOf(s)), deep: sizeOf(s).deep } as World; }
+/** What to tell the player in the morning: what's different about today. */
+export function newsOf(s: State): { twist: Twist | 'later'; text: string; /** A nudge for someone who's stuck. */ help?: string }[] {
+  if (!s.day) return []; const rail = s.slips.filter((x) => RAIL.includes(x.job)), plain = rail.filter((x) => x.job === 'order'), pair = plain.flatMap((a) => plain.filter((b) => b.id > a.id && b.args.lines![0].item === a.args.lines![0].item).map((b) => [a, b]))[0];
+  const text: Record<Twist, string> = { oldest: 'Someone wants the things that have been here the longest. The date is on the tag.', again: `${s.slips.find((x) => x.job === 'again')?.who} wants the same as last time. What they bought is in sales.`, same: pair ? `${pair[0].who} and ${pair[1].who} both want ${plural(pair[0].args.lines![0].item)}. They can't get the same ones.` : '', doubled: 'The scanner beeped twice this morning. Some things are in stock two times.' };
+  const help: Record<Twist, string> = { oldest: 'order by arrived puts the oldest first.', again: 'In sales, order by sold desc puts the last one first.', same: pair ? `They want ${pair[0].args.lines![0].qty + pair[1].args.lines![0].qty} together, so one query can get enough for both.` : '', doubled: 'select distinct * from stock lists each thing once.' };
+  return [...twistsOf(s.seed)[s.day].map((x) => ({ twist: x, text: text[x], help: help[x] })), ...(s.slips.some((x) => x.later) ? [{ twist: 'later' as const, text: 'More orders come in after your second query.' }] : [])];
+}
+/** Only the tables today's slips need. */
+export const shownOf = (s: State): Table[] => { const all: Table[] = ['stock', 'orders', 'sales', 'payments', 'shipments', 'prices', 'calls', 'scans', 'kits', 'days'], need = new Set(s.slips.flatMap((x) => JOB[x.job].tables)); if (!s.day && s.step < LESSONS - 1) need.delete('orders'); else need.add('orders'); return all.filter((t) => need.has(t)); };
+export const newWeek = (seed: string, learn = false): State => (learn ? lesson : morning)({ v: 1, seed, day: learn ? 0 : 1, step: 0, phase: 'work', money: learn ? 0 : START, runs: RUNS, used: 0, free: 0, done: [], perks: [], slips: [], doubled: [], rush: false, seen: [], stock: [], gone: [], fresh: [], nextBox: 101 + 10 * int(makeRng(`${seed}:ids`), 0, 40), layouts: {}, vouchers: 0, sql: '', last: '', found: [], today: entry(learn ? 0 : 1), log: [] });
+export function restore(x: unknown): State | undefined { const s = x as State; return s?.v === 1 && typeof s.seed === 'string' && s.day >= 0 && s.day <= 5 && [s.done, s.stock, s.slips, s.perks, s.log].every(Array.isArray) ? s : undefined; }
+
+/** What a slip pays right now, with the upgrades that touch it. */
+export const payOf = (s: State, x: Slip) => { const k = JOB[x.job].kind; return Math.round(x.pay * (1 + (k !== 'Pick' && has(s, 'books') ? 0.25 : 0) + (k === 'Pick' && has(s, 'forklift') ? 0.25 : 0))) + (has(s, 'jar') ? Math.round(8 * sizeOf(s).pay) : 0); };
+/** A slip in a few words, for one line on the receipt. */
+export const briefOf = (x: Slip) => (x.args.lines && RAIL.includes(x.job) ? x.args.lines.map((l) => many(l.qty, l.item)).join(', ') : { shelf: `shelf ${x.args.shelf}`, color: `${x.args.color} ones`, combo: 'stickers', except: plural(x.args.item ?? ''), door: `door ${x.args.door}`, count: 'sales count', bought: 'total spent', buyers: 'buyers', calls: 'calls', price: 'old price', favorite: 'favorite', unshipped: 'not shipped', owes: 'still owed', twice: 'doubles', quiet: 'quiet days', kits: 'kit count', passed: 'the day', streak: 'best streak', complete: 'full kits' }[x.job] ?? 'everything');
+/** What it costs to put this many things back. */
+export const backCost = (n: number, { deep: k, pay }: { deep: number; pay: number } = SIZES[0]) => Math.round((Math.min(CART * k, Math.max(0, n)) * RETURN + Math.max(0, n - CART * k) * PILE) * pay);
+function bill(s: State, r: Ruling, found: Search): Bill {
+  const base = r.done.reduce((a, id) => a + payOf(s, slipsOf(s).find((x) => x.id === id)!), 0), n = r.done.length, rate = r.returned.length ? 0 : TOGETHER[Math.min(4, n)] + (has(s, 'bulk') && n > 1 ? BULK : 0), free = has(s, 'driver') ? Math.max(0, 6 * sizeOf(s).deep - s.today.returned) : 0;
+  const b = { slips: base, together: Math.round(base * rate), perks: has(s, 'early') && !s.used ? Math.round(base * 0.5) : 0, returns: s.day ? -backCost(r.returned.length - free, sizeOf(s)) || 0 : 0, search: -found.cost || 0, fresh: 0, style: 0 }, back = r.returned.length, shelves = found.searched.length;
+  const lines: Line[] = [...r.done.map((id): Line => { const x = s.slips.find((y) => y.id === id)!; return { kind: 'slip', text: x.reward ? `${x.who} + tidy-up` : `${x.who}, ${briefOf(x)}`, amount: payOf(s, x) }; }), ...(b.together ? [{ kind: 'bonus' as const, text: `${n} slips at once`, amount: b.together }] : []), ...(b.perks ? [{ kind: 'bonus' as const, text: 'Early start', amount: b.perks }] : []), ...(shelves && s.day ? [{ kind: 'search' as const, text: `Searched ${shelves} ${shelves === 1 ? 'shelf' : 'shelves'} at $${searchOf(s)}`, amount: b.search }] : []), ...(back && s.day ? [{ kind: 'back' as const, text: `Put ${many(back, 'thing')} back`, amount: b.returns }] : [])];
+  return { ...b, lines, total: b.slips + b.together + b.perks + b.returns + b.search };
+}
+/** What this query would do, without doing it. */
+export const judge = (s: State, r: Result): Ruling => rule(openOf(s), truthOf(s), r);
+/** What to show before a query is run. `play(s, sql, p)` does it. For a question it says which one, not whether the answer is right, and the bill leaves the pay out. */
+export interface Preview { ruling: Ruling; found: Search; bill: Bill; boxes: Packed[]; /** Tags that go out, tags that come back. */ good: number[]; extra: number[]; asks: number[]; look: boolean }
+export function preview(s: State, sql: string, plan: PlanNode, r: Result): Preview {
+  const found = look(s, sql, plan), j = judge(s, r), /* reading a whole table isn't an answer */ peek = j.asks.length && !j.done.length && /^\s*select\s+\*\s+from\s+\w+\s*(limit\s+\d+\s*)?;?\s*$/i.test(sql), ruling: Ruling = peek ? { ...j, asks: [], notes: [], look: true } : j, asks = ruling.asks, b = bill(s, asks.length ? { ...ruling, done: [] } : ruling, found); if (asks.length) b.lines.unshift({ kind: 'asked', text: asks.length === 1 ? `Answer for ${s.slips.find((y) => y.id === asks[0])!.who}` : `Answer for ${asks.length} slips` });
+  return { ruling, found, bill: b, boxes: ruling.boxes, good: ruling.boxes.filter((b) => b.ships).flatMap((b) => b.tags), extra: ruling.returned, asks, look: ruling.look };
+}
+function apply(s: State, r: Ruling, b: Bill, found: Search, sql: string): State {
+  const slips = slipsOf(s).filter((x) => r.done.includes(x.id)), out = new Set(r.boxes.filter((b) => b.ships).flatMap((b) => b.tags)), spare = has(s, 'memory') && r.done.length >= 3 ? 1 : 0;
+  const t: State = { ...s, money: s.money + b.total, bill: b, done: [...s.done, ...r.done], stock: s.stock.filter((x) => !out.has(x.tag)), gone: [...s.gone, ...s.stock.filter((x) => out.has(x.tag))], vouchers: s.vouchers + slips.filter((x) => x.reward === 'tidy').length, last: sql, used: s.used + 1, free: s.free + spare, today: { ...s.today, earned: s.today.earned + b.total, returned: s.today.returned + r.returned.length, back: s.today.back - b.returns, extra: { ...s.today.extra, ...Object.fromEntries(r.boxes.filter((x) => x.ships && x.extra.length).map((x) => [x.slip, x.extra.length])) }, best: Math.max(s.today.best, b.total), searched: s.today.searched + found.searched.length, runs: s.today.runs + 1, done: [...s.today.done, ...slips.map((x) => ({ job: x.job, who: x.who, pay: payOf(s, x), sql }))] } };
+  if (!openOf(t).length) t.rush = true; return !openOf(t).length || (t.day > 0 && left(t) <= 0) ? close(t) : t;
+}
+export const left = (s: State) => (s.day ? s.runs + (has(s, 'late') ? 1 : 0) + s.free - s.used : Infinity);
+/** Runs a query for real. A look costs the search and no try. In practice a query that doesn't fulfill anything changes nothing. */
+export function play(s: State, sql: string, { ruling: r, found }: Pick<Preview, 'ruling' | 'found'>): State {
+  if (s.phase !== 'work') return s; const b = bill(s, r, found), seen = [...new Set([...s.seen, ...found.reads])]; if (!s.day && !r.done.length) return { ...s, last: sql, seen }; if (r.look) return { ...s, last: sql, seen, money: s.money + b.total, bill: b, today: { ...s.today, earned: s.today.earned + b.total, searched: s.today.searched + found.searched.length } }; return apply({ ...s, seen }, r, b, found, sql);
+}
+/** Points at the `orders` table when it starts to help: one order was filled by hand, more are waiting, and it was never used. */
+export function hintOf(s: State): { table: Table; text: string; sql: string } | undefined { const waiting = openOf(s).filter((x) => RAIL.includes(x.job)).length; return s.phase === 'work' && waiting > 0 && !s.seen.includes('orders') && (s.day ? s.log.some((e) => e.done.some((d) => RAIL.includes(d.job))) || s.today.done.some((d) => RAIL.includes(d.job)) : s.step === LESSONS - 1) ? { table: 'orders', text: 'Order slips are also rows in a table called orders. Looking at it is free.', sql: 'select * from orders' } : undefined; }
+/** Closes early, or because the day is over. */
+export const close = (s: State): State => (s.phase !== 'work' ? s : { ...s, phase: 'closed', today: { ...s.today, missed: openOf(s).length, lost: openOf(s).reduce((a, x) => a + payOf(s, x), 0) } });
+/** Which shelves a query would search, and what that costs. The same before running and after. */
+export const look = (s: State, sql: string, plan: PlanNode): Search => search(plan, sql, tablesOf(s), s.layouts, searchOf(s));
+/** The shelves of today's tables. */
+export const floorOf = (s: State): Shelf[] => shelvesOf(truthOf(s), s.layouts, shownOf(s).filter((t) => PER[t]));
+/** What tidying would move and cost, or why it can't be done. */
+export const quote = (s: State, t: Tidy): TidyPlan | string => { const p = planTidy(truthOf(s), s.layouts, t); return typeof p === 'string' ? p : { ...p, cost: s.vouchers || !s.day ? 0 : Math.round(p.cost * sizeOf(s).pay) }; };
+/** `alter table stock cluster by (item)`. It takes no try, only money, or a free tidy-up if a slip paid one. */
+export function tidy(s: State, t: Tidy): State | string {
+  const p = quote(s, t); if (typeof p === 'string') return p; if (p.cost > s.money) return `That costs $${p.cost}. You have $${s.money}.`; const at = new Map(p.to.flatMap((xs, k) => xs.map((i) => [i, k + 1] as const)));
+  return { ...s, money: s.money - p.cost, vouchers: s.vouchers - (s.vouchers && p.moves.length ? 1 : 0), layouts: { ...s.layouts, [t.table]: p.layout }, stock: t.table === 'stock' ? s.stock.map((b, i) => ({ ...b, shelf: at.get(i)! })).sort((a, b) => a.shelf - b.shelf) : s.stock, today: { ...s.today, tidied: s.today.tidied + p.cost } };
+}
+export { readTidy };
+/** Three upgrades to choose from after a day, never one you have. */
+export const offers = (s: State): Perk[] => (s.phase === 'closed' && s.day > 0 && s.day < 5 ? mix(makeRng(`${s.seed}:offer:${s.day}`), PERKS.filter((p) => !p.later || (s.week ?? 1) > 1)).filter((p) => s.perks.filter((x) => x === p.id).length < (p.most ?? 1)).slice(0, 3).map((p) => ({ ...p, cost: five(p.cost * sizeOf(s).pay), text: p.text.replace('first 6', `first ${6 * sizeOf(s).deep}`).replace('$8', `$${Math.round(8 * sizeOf(s).pay)}`) })) : []);
+export const buy = (s: State, id: string): State => { const p = offers(s).find((x) => x.id === id); return p && s.money >= p.cost ? { ...s, money: s.money - p.cost, perks: [...s.perks, id] } : s; };
+/** The next slip in practice, the next morning, or the rent. */
+export function next(s: State): State {
+  if (s.phase !== 'closed') return s; const clear = { used: 0, free: 0, done: [], gone: [], slips: [], sql: '', bill: undefined };
+  if (!s.day) return s.step < LESSONS - 1 ? lesson({ ...s, ...clear, step: s.step + 1, phase: 'work', today: entry(0) }) : { ...newWeek(s.seed) };
+  const log = [...s.log, s.today]; if (s.day === 5) return { ...s, log, money: s.money - rentOf(s), phase: s.money >= rentOf(s) ? 'won' : 'lost' }; return morning({ ...s, ...clear, log, day: s.day + 1, phase: 'work', today: entry(s.day + 1) });
+}
+const keep = (s: State): Monday => ({ money: s.money, perks: s.perks, stock: s.stock, layouts: s.layouts, nextBox: s.nextBox, vouchers: s.vouchers, found: s.found });
+/** What the next size costs and what the rent would be then. Only right after paying the rent. */
+export function growth(s: State): { deep: number; cost: number; rent: number } | undefined { const n = SIZES[(s.size ?? 0) + 1]; return s.phase === 'won' && n ? { deep: n.deep, cost: n.cost, rent: rentOf({ ...s, size: (s.size ?? 0) + 1, week: (s.week ?? 1) + 1 }) } : undefined; }
+export const grow = (s: State): State => { const g = growth(s); return g && s.money >= g.cost ? { ...s, money: s.money - g.cost, size: (s.size ?? 0) + 1 } : s; };
+/** The next week in the same warehouse. If the rent wasn't paid, the same week again with everything as it was on Monday, but other slips. */
+export function nextWeek(s: State): State {
+  if (s.phase !== 'won' && s.phase !== 'lost') return s; const won = s.phase === 'won', week = (s.week ?? 1) + (won ? 1 : 0), tries = won ? 0 : (s.tries ?? 0) + 1, r = makeRng(`${s.seed}:weekend`), k = sizeOf(s).deep;
+  const from: Monday = won ? { ...keep(s), /* The weekend's customers take what was left over, down to a few of each. */ stock: mix(r, s.stock).slice(0, 8 * k).sort((a, b) => a.shelf - b.shelf || a.tag - b.tag) } : s.monday ?? { ...keep(newWeek(baseOf(s))), stock: [], money: START };
+  return morning({ ...s, ...from, seed: `${baseOf(s)}~${week}${tries ? `.${tries}` : ''}`, week, tries, monday: from, day: 1, step: 0, phase: 'work', used: 0, free: 0, done: [], gone: [], fresh: [], slips: [], doubled: [], rush: false, sql: '', last: '', bill: undefined, today: entry(1), log: [] });
+}
+export const skipPractice = (s: State): State => (s.day ? s : newWeek(s.seed));
+export const dateOf = (s: State) => plus(castOf(s).monday, Math.max(0, s.day - 1));
+/** What a result is worth to `probeWith`, before the cost of searching. */
+export const worthOf = (s: State) => (r: Result): number => { const b = bill(s, judge(s, r), { searched: [], skipped: [], cost: 0, reads: [] }); return b.slips ? Math.max(0, b.total) : 0; };
+/** Is the rent within reach? What's needed a day from here, and what's still on the counter today. */
+export interface Track { rent: number; money: number; days: number; perDay: number; made: number; open: number; ahead: boolean; text: string }
+export function trackOf(s: State): Track { const days = s.day ? 6 - s.day : 5, before = s.money - s.today.earned + s.today.tidied, perDay = Math.max(0, Math.ceil((rentOf(s) - before) / days)), made = s.today.earned - s.today.tidied, open = openOf(s).reduce((a, x) => a + payOf(s, x), 0), ahead = made >= perDay; return { rent: rentOf(s), money: s.money, days, perDay, made, open, ahead, text: s.money >= rentOf(s) ? 'You have the rent.' : ahead ? `$${made} today. You needed $${perDay}.` : `$${perDay - made} more today keeps you on track for rent.` }; }
+/** What a tidy-up would save on searching: today's slips under both layouts, and a bit less each day after, because new things arrive unsorted. */
+export interface Saving { today: number; week: number; pays: boolean }
+const fields = (x: Slip): [Table, string, unknown[]][] => { const a = x.args; return RAIL.includes(x.job) ? [['stock', 'item', a.lines!.map((l) => l.item)]] : ({ color: [['stock', 'sticker', [a.color]]], combo: [['stock', 'item', [a.item, a.item2]]], except: [['stock', 'item', [a.item]]], count: [['sales', 'item', [a.item]]], buyers: [['sales', 'item', [a.item]]], price: [['prices', 'item', [a.item]]], twice: [['scans', 'door', [a.door]]] } as Record<string, [Table, string, unknown[]][]>)[x.job] ?? (a.customer ? [['sales', 'customer', [a.customer]]] : []); };
+function searching(s: State, t: Table): number { const shelves = shelvesOf(truthOf(s), s.layouts, [t]), groups = new Map<string, [string, unknown[]]>(); for (const x of openOf(s)) for (const [table, col, values] of fields(x)) if (table === t) { const k = RAIL.includes(x.job) ? 'rail' : x.job, had = groups.get(k); groups.set(k, [col, [...(had?.[1] ?? []), ...values]]); } const vague = openOf(s).some((x) => x.job === 'again'); /* its item has to be looked up, so that query searches everything */ return [...groups].reduce((a, [k, [col, values]]) => a + (s.layouts[t] && !(k === 'rail' && vague) ? shelves.filter((f) => values.some((v) => (f.min[col] ?? '') <= (v as string) && (f.max[col] ?? '') >= (v as string))).length : shelves.length), 0) * searchOf(s.day ? s : { ...s, day: 1 }); }
+export function savingOf(s: State, t: Tidy): Saving { const q = quote(s, t), after = tidy({ ...s, money: 1e6 }, t); if (typeof q === 'string' || typeof after === 'string') return { today: 0, week: 0, pays: false }; const today = searching(s, t.table) - searching(after, t.table), week = Math.round(today * (1 + 0.6 * Math.max(0, 5 - s.day))); return { today, week, pays: week > q.cost * 1.25 }; }
+/** Tidy-ups worth offering: only those that save more than they cost in the days that are left, best first. */
+export interface TidyOffer { sql: string; tidy: Tidy; cost: number; saving: Saving }
+export function tidyOffers(s: State): TidyOffer[] { if (!s.day || s.phase !== 'work') return []; const list: [Table, string, Tidy['how']][] = [['stock', 'item', 'cluster'], ['stock', 'item', 'partition'], ['stock', 'sticker', 'cluster'], ['sales', 'customer', 'cluster'], ['sales', 'item', 'cluster']]; return list.flatMap(([table, by, how]) => { const t: Tidy = { table, how, by: [by] }, q = quote(s, t), saving = savingOf(s, t); return typeof q === 'string' || !q.moves.length || !saving.pays || q.cost > s.money ? [] : [{ sql: `alter table ${table} ${how} by (${by})`, tidy: t, cost: q.cost, saving }]; }).sort((a, b) => b.saving.week - b.cost - (a.saving.week - a.cost)); }
+/** Two small bonuses: the first time a technique did real work, and a query SQLFluff has nothing to say about. From Tuesday on. */
+export function extras(s: State, b: { fresh?: string[]; clean?: boolean }): State { if ((s.day < 2 && (s.week ?? 1) < 2) || !s.bill || !s.bill.slips) return s; const fresh = (b.fresh ?? []).filter((t) => !s.found.includes(t)), f = fresh.length * NEW, c = b.clean && !s.bill.style ? 5 : 0; return { ...s, found: [...s.found, ...fresh], money: s.money + f + c, bill: { ...s.bill, lines: [...s.bill.lines, ...fresh.map((x) => ({ kind: 'bonus' as const, text: `New: ${x}`, amount: NEW })), ...(c ? [{ kind: 'bonus' as const, text: 'Clean SQL', amount: c }] : [])], fresh: s.bill.fresh + f, style: s.bill.style + c, total: s.bill.total + f + c }, today: { ...s.today, earned: s.today.earned + f + c, best: Math.max(s.today.best, s.bill.total + f + c) } }; }
+
