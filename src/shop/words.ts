@@ -4,11 +4,11 @@ const usd = (n: number) => `$${n.toLocaleString('en')}`;
 export interface Review { who: string; stars: number; text: string; slip: number }
 const goods = (x: Slip) => (x.args.lines ?? []).map((l) => many(l.qty, l.item)).join(' and ');
 const GOOD: Record<string, (x: Slip) => string[]> = {
-  order: (x) => [`I ordered ${goods(x)} and got ${goods(x)}. Unheard of.`, `Got my ${goods(x)}. My husband says we didn't need them.`, `Ordered ${goods(x)}. All in one piece.`],
-  again: (x) => [`I said "same as last time" and they sent ${goods(x)}. They remembered. I didn't.`, `Got ${goods(x)} again. No regrets.`],
-  Pick: () => ['Got exactly what I asked for. I checked twice.', 'Everything I asked for, and nothing else in the van.', 'Fast. I was still in my bathrobe.'],
-  Count: () => ['I asked a question and got a number. Lovely.', "They counted so I didn't have to.", 'Got my answer. Won the bet.'],
-  Bill: () => ["The amount was right. I was hoping it wasn't.", 'Right to the dollar. My accountant sends his love.', 'I argued with this number for an hour and lost.'],
+  order: (x) => [`I ordered ${goods(x)} and got ${goods(x)}. Unheard of.`, `Got my ${goods(x)}. My husband says we didn't need them.`, `Ordered ${goods(x)}. All in one piece.`, `${goods(x)}, on time. I had my angry voice ready.`, `The box said ${goods(x)} and so did the inside.`, `Got ${goods(x)}. My neighbor wants to know where from.`],
+  again: (x) => [`I said "same as last time" and they sent ${goods(x)}. They remembered. I didn't.`, `Got ${goods(x)} again. No regrets.`, `Same as last time: ${goods(x)}. I'm not good at change.`],
+  Pick: () => ['Got exactly what I asked for. I checked twice.', 'Everything I asked for, and nothing else in the van.', 'Fast. I was still in my bathrobe.', 'I counted them. Then my son counted them. All there.', 'Took them ten minutes. I took longer to write the slip.'],
+  Count: () => ['I asked a question and got a number. Lovely.', "They counted so I didn't have to.", 'Got my answer. Won the bet.', 'I had guessed. I was way off.', 'Asked before lunch, knew before dessert.'],
+  Bill: () => ["The amount was right. I was hoping it wasn't.", 'Right to the dollar. My accountant sends his love.', 'I argued with this number for an hour and lost.', 'I added it up myself and got the same. Took me all night.', 'Printed it out and put it on the fridge.'],
   Find: () => ['They found it. I had already blamed my brother.', 'I asked and they just knew. Weird feeling.', 'They had the answer the same day. I had been at it for a week.'],
   'Clean up': () => ['No more doubles on the list. I had started to trust them.', 'The list is shorter now and I like it better.'],
   Pack: () => ['Asked about the kits. They knew their kits.', 'Good answer about the kits. I still have no garden.'],
@@ -26,7 +26,7 @@ const BAD: Record<string, (x: Slip) => string[]> = {
 const keyOf = (x: Slip) => (x.job === 'again' ? 'again' : RAIL.includes(x.job) ? 'order' : JOB[x.job].kind);
 /** Up to three reviews for a closed day, from the people on its slips. Unhappy ones first, but always a happy one if there was one. */
 export function reviewsOf(s: State): Review[] {
-  const r = makeRng(`${s.seed}:reviews:${s.day}`), used = new Set<string>(), say = (xs: string[]) => { const free = xs.filter((x) => !used.has(x)), t = pick(r, free.length ? free : xs); used.add(t); return t; };
+  const r = makeRng(`${s.seed}:reviews:${s.day}`), used = new Set<string>(), nth = ((s.week ?? 1) - 1) * 5 + s.day, /* starts somewhere else every day, so the same line doesn't come back tomorrow */ say = (xs: string[]) => { const at = nth % xs.length, t = [...xs.slice(at), ...xs.slice(0, at)].find((x) => !used.has(x)) ?? xs[at]; used.add(t); return t; };
   const all = mix(r, slipsOf(s)).map((x) => ({ x, done: s.done.includes(x.id), extra: s.done.includes(x.id) ? s.today.extra[x.id] ?? 0 : 0 })).map((o) => ({ ...o, stars: !o.done ? pick(r, [1, 1, 2]) : o.extra > 6 ? 2 : o.extra ? 3 : 5 })).sort((a, b) => a.stars - b.stars);
   const people = new Set<string>(), one = all.filter(({ x }) => { const first = !people.has(x.who); people.add(x.who); return first; }), happy = one.filter((o) => o.stars === 5), sad = one.filter((o) => o.stars < 5);
   return [...sad.slice(0, happy.length ? 2 : 3), ...happy].slice(0, 3).map(({ x, done, extra, stars }) => ({ who: x.who, slip: x.id, stars, text: !done ? say(BAD[keyOf(x)](x)) : extra ? `Got what I asked for, plus ${extra === 1 ? "one thing I didn't. The driver took it back." : `${extra} things I didn't. The driver took them back.`}` : say(GOOD[keyOf(x)](x)) }));

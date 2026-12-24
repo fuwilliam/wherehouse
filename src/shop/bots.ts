@@ -1,7 +1,7 @@
 // Players for the tests: each knows some SQL, makes some mistakes, and plays whole weeks.
 import type { Duck } from '../sql'; import { makeRng } from '../contract'; import { JOB, RAIL, type Skill } from './jobs'; import type { Slip } from './judge'; import { worldSql, type Table } from './world'; import type { Tidy } from './shelves';
 import { SIZES, buy, close, newWeek, next, offers, openOf, payOf, play, preview, rentOf, tablesOf, tidy, tidyOffers, type Preview, type State } from './engine';
-export const ALL: Table[] = ['stock', 'orders', 'sales', 'payments', 'shipments', 'prices', 'calls', 'scans', 'kits', 'days'];
+export const ALL: Table[] = ['stock', 'orders', 'sales', 'payments', 'shipments', 'prices', 'calls', 'scans', 'kits', 'days', 'suppliers', 'returns', 'members'];
 export const byJob = (xs: Slip[]) => { const m = new Map<string, Slip[]>(); xs.forEach((x) => { const k = RAIL.includes(x.job) ? 'order' : x.job; m.set(k, [...(m.get(k) ?? []), x]); }); return m; };
 export type Bot = { knows: Skill[]; joins?: boolean; slips: number; buys: string[]; tidies: 'never' | 'sometimes' | 'best' };
 const BASIC: Skill[] = ['where', 'limit', 'agg'], MID: Skill[] = [...BASIC, 'group', 'distinct', 'text', 'join'], TOP: Skill[] = [...MID, 'null', 'subquery', 'union', 'window'];

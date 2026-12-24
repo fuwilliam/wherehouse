@@ -24,6 +24,12 @@ export function answers(want: Want, r: Result): string | undefined {
   }
   return undefined;
 }
+/** Bare answers to several questions at once: one row, or one column of numbers. Undefined if it doesn't look like that, or if there are more of them than questions. */
+export function several(asked: { id: number; want: Want }[], r: Result): { asks: number[]; done: number[]; wrong: number[] } | undefined {
+  const open = asked.flatMap(({ id, want }) => (want.type === 'value' ? [{ id, key: want.key, is: want.is }] : [])), cells = r.rows.flatMap((x) => r.columns.map((c) => cell(x[c]))); if (cells.length < 2 || cells.length > open.length || (r.rows.length > 1 && r.columns.length > 1)) return;
+  if (r.columns.some((c) => /^(tag|slip|receipt|scan|shelf)$/i.test(c)) || cells.some((c) => c === null || typeof c === 'boolean' || (typeof c === 'string' && (r.rows.length > 1 || open.some((o) => o.key !== undefined && same(c, o.key)))))) return;
+  const mine = open.filter((o) => cells.some((c) => typeof c === typeof o.is)); if ((['number', 'string'] as const).some((t) => cells.filter((c) => typeof c === t).length > mine.filter((o) => typeof o.is === t).length)) return; const right = (o: typeof mine[0]) => cells.some((c) => same(c, o.is)), ids = (xs: typeof mine) => xs.map((o) => o.id), done = mine.filter(right); /* with fewer answers than questions there's no telling which one was wrong */ return { asks: ids(mine), done: ids(done), wrong: done.length && cells.length < mine.length ? [] : ids(mine.filter((o) => !right(o))) };
+}
 /** One order's box: the things that belong in it, the ones that come back, and how many are missing. It ships if nothing is missing. */
 export interface Packed { slip: number; who: string; tags: number[]; extra: number[]; missing: number; ships: boolean }
 export interface Ruling { done: number[]; sent: number[]; returned: number[]; boxes: Packed[]; notes: { slip: number; text: string }[]; /** Questions the result tries to answer, right or wrong. */ asks: number[]; /** Nothing goes out and nothing is answered: it only costs the search. */ look: boolean }
@@ -34,6 +40,7 @@ export function rule(slips: Slip[], w: World, r: Result): Ruling {
     const want = wantOf(s, w); if (want.type === 'boxes') continue; const a = answers(want, r); if (a === undefined) continue; out.asks.push(s.id); if (a) { out.notes.push({ slip: s.id, text: a }); continue; }
     if (want.type === 'value' && want.key !== undefined && !r.rows.some((x) => r.columns.some((c) => same(cell(x[c]), want.key!)))) bare.push(s); else out.done.push(s.id);
   }
+  const many = out.done.length ? undefined : several(slips.map((s) => ({ id: s.id, want: wantOf(s, w) })), r); if (many) { out.asks = [...new Set([...out.asks, ...many.asks])]; out.done = many.done; out.notes = many.wrong.map((slip) => ({ slip, text: 'wrong answer' })); return out; }
   // A number without a name on it can only answer one question.
   if (bare.length) out.done.push(bare.sort((a, b) => b.pay - a.pay)[0].id);
   if (out.done.length) { out.notes = []; return out; }

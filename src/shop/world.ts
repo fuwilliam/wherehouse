@@ -10,18 +10,23 @@ export interface Scan { scan: number; tag: number; door: string; scanned: string
 export interface Call { customer: string; item: string }
 export interface Price { item: string; price: number; since: string }
 export interface Kit { kit: string; item: string; qty: number }
-export interface World { stock: Box[]; orders: Order[]; sales: Sale[]; shipments: Shipment[]; payments: Payment[]; scans: Scan[]; calls: Call[]; prices: Price[]; days: { day: string }[]; kits: Kit[] }
+/** What was sent back, by receipt. */
+export interface Return { receipt: number; qty: number }
+export interface Supplier { item: string; supplier: string }
+export interface Member { customer: string; since: string }
+export interface World { stock: Box[]; orders: Order[]; sales: Sale[]; shipments: Shipment[]; payments: Payment[]; scans: Scan[]; calls: Call[]; prices: Price[]; days: { day: string }[]; kits: Kit[]; suppliers: Supplier[]; returns: Return[]; members: Member[] }
 export type Table = keyof World;
 /** How many things one spot on a shelf holds. It grows with the warehouse. */
 export const deep = (w: World): number => (w as World & { deep?: number }).deep ?? 1;
 /** Who and what this week is about. The same all week, so queries can be used again. */
-export interface Cast { items: string[]; colors: string[]; customers: string[]; /** They order today but have no receipts. */ newcomers: string[]; kits: Kit[]; monday: string }
+export interface Cast { items: string[]; colors: string[]; customers: string[]; /** They order today but have no receipts. */ newcomers: string[]; kits: Kit[]; suppliers: Supplier[]; monday: string }
 
 export const ITEMS = ['duck', 'gnome', 'boombox', 'camera', 'clock', 'plant'], COLORS = ['red', 'blue', 'green', 'white'], CUSTOMERS = ['Rosa', 'Hotel Miro', 'Kai', 'Studio Nine', 'Cafe Lux', 'Mrs Okafor', 'Blue Door', 'Old Mill School'], DOORS = ['A', 'B', 'C', 'D', 'E', 'F'];
 const TYPES: Record<Table, Record<string, string>> = {
   stock: { tag: 'integer', item: 'varchar', sticker: 'varchar', arrived: 'date', shelf: 'integer' }, orders: { slip: 'integer', customer: 'varchar', item: 'varchar', qty: 'integer', pay: 'integer' }, sales: { receipt: 'integer', customer: 'varchar', item: 'varchar', qty: 'integer', price: 'integer', sold: 'date' },
   shipments: { receipt: 'integer', shipped: 'date' }, payments: { receipt: 'integer', amount: 'integer' }, scans: { scan: 'integer', tag: 'integer', door: 'varchar', scanned: 'timestamp' }, calls: { customer: 'varchar', item: 'varchar' },
   prices: { item: 'varchar', price: 'integer', since: 'date' }, days: { day: 'date' }, kits: { kit: 'varchar', item: 'varchar', qty: 'integer' },
+  suppliers: { item: 'varchar', supplier: 'varchar' }, returns: { receipt: 'integer', qty: 'integer' }, members: { customer: 'varchar', since: 'date' },
 };
 export const columnsOf = (t: Table) => Object.keys(TYPES[t] ?? {}), TABLES = Object.keys(TYPES) as Table[], either = (xs: string[]) => (xs.length < 2 ? xs.join() : `${xs.slice(0, -1).join(', ')} or ${xs.at(-1)}`);
 /** `columns` leaves out what practice doesn't show yet. */
@@ -31,12 +36,13 @@ export function mix<T>(r: Rng, xs: readonly T[]): T[] { const a = [...xs]; for (
 export const int = (r: Rng, from: number, to: number) => from + Math.floor(r() * (to - from + 1));
 export const plus = (day: string, n: number) => new Date(Date.parse(day) + n * 864e5).toISOString().slice(0, 10);
 export const nice = (day: string) => new Date(day).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' });
+const supply = (r: Rng, items: string[]): Supplier[] => { const who = mix(r, ['Northside', 'Harbor Goods', 'Bell Brothers', 'Tilly']); return mix(r, items).map((item, i) => ({ item, supplier: who[i % 3] })); };
 export function cast(r: Rng): Cast {
   const items = mix(r, ITEMS).slice(0, 6), names = ['garden', 'party', 'office', 'beach', 'holiday'], people = mix(r, CUSTOMERS), parts = mix(r, items);
-  return { items, colors: COLORS, customers: people.slice(0, 5), newcomers: people.slice(5), kits: names.flatMap((kit, k) => [0, 1, ...(r() < 0.5 ? [2] : [])].map((j) => ({ kit, item: parts[(k * 2 + j) % 6], qty: j ? int(r, 1, 3) : 2 }))), monday: plus('2026-03-02', 7 * int(r, 0, 30)) };
+  return { items, colors: COLORS, customers: people.slice(0, 5), newcomers: people.slice(5), kits: names.flatMap((kit, k) => [0, 1, ...(r() < 0.5 ? [2] : [])].map((j) => ({ kit, item: parts[(k * 2 + j) % 6], qty: j ? int(r, 1, 3) : 2 }))), monday: plus('2026-03-02', 7 * int(r, 0, 30)), suppliers: supply(r, items) };
 }
 /** Two weeks of paper before Monday, and then what each day of the week adds. */
-export interface Papers { prices: Price[]; sales: Sale[]; shipments: Shipment[]; payments: Payment[]; calls: (Call & { on: string })[]; days: { day: string }[] }
+export interface Papers { prices: Price[]; sales: Sale[]; shipments: Shipment[]; payments: Payment[]; calls: (Call & { on: string })[]; days: { day: string }[]; returns: Return[]; members: Member[] }
 export function papers(r: Rng, c: Cast, receipt = 401): Papers {
   const at = (n: number) => plus(c.monday, n), all = Array.from({ length: 18 }, (_, i) => at(i - 14)), quiet = new Set(mix(r, all.slice(1, 12)).slice(0, int(r, 2, 4))), open = all.filter((d) => !quiet.has(d));
   const prices: Price[] = c.items.flatMap((item) => { let price = int(r, 3, 12) * 5; return [at(-40), at(-int(r, 8, 12)), at(-int(r, 2, 6))].map((since) => { const p = { item, price, since }; price += (r() < 0.7 ? 1 : -1) * 5 * int(r, 1, 2); if (price < 5) price = 25; return p; }); }), cost = (item: string, d: string) => prices.filter((p) => p.item === item && p.since <= d).at(-1)!.price;
@@ -45,11 +51,12 @@ export function papers(r: Rng, c: Cast, receipt = 401): Papers {
   const shipments: Shipment[] = sales.flatMap((s) => (r() < 0.24 ? [] : Array.from({ length: r() < 0.25 ? 2 : 1 }, (_, k) => ({ receipt: s.receipt, shipped: plus(s.sold, k) }))));
   sales.forEach((s) => { const total = s.qty * s.price, how = r(), parts = how < 0.3 ? [] : how < 0.62 ? [total] : [Math.floor(total / 2), Math.floor(total / 4)]; parts.filter((x) => x > 0).forEach((amount) => payments.push({ receipt: s.receipt, amount })); });
   const calls = Array.from({ length: 34 }, (_, i) => { const item = pick(r, c.items), how = r(); return { customer: pick(r, c.customers), on: at(i < 26 ? -1 : Math.floor((i - 26) / 2)), item: how < 0.4 ? item : how < 0.6 ? item[0].toUpperCase() + item.slice(1) : how < 0.8 ? `${item} ` : item.toUpperCase() }; });
-  return { prices, sales, shipments, payments, calls, days: all.map((day) => ({ day })) };
+  const returns = sales.flatMap((s) => (r() < 0.28 ? [{ receipt: s.receipt, qty: int(r, 1, s.qty) }] : [])), members = c.customers.map((customer) => ({ customer, since: at(-int(r, 3, 11)) }));
+  return { prices, sales, shipments, payments, calls, days: all.map((day) => ({ day })), returns, members };
 }
 /** Everything written down before this morning. */
-export function paperOn(p: Papers, today: string): Pick<World, 'sales' | 'shipments' | 'payments' | 'prices' | 'calls' | 'days'> {
-  const sales = p.sales.filter((s) => s.sold < today), ids = new Set(sales.map((s) => s.receipt)); return { sales, prices: p.prices, shipments: p.shipments.filter((s) => ids.has(s.receipt) && s.shipped <= today), payments: p.payments.filter((x) => ids.has(x.receipt)), calls: p.calls.filter((x) => x.on < today).map(({ on: _on, ...x }) => x), days: p.days.filter((d) => d.day < today) };
+export function paperOn(p: Papers, today: string): Pick<World, 'sales' | 'shipments' | 'payments' | 'prices' | 'calls' | 'days' | 'returns' | 'members'> {
+  const sales = p.sales.filter((s) => s.sold < today), ids = new Set(sales.map((s) => s.receipt)); return { sales, prices: p.prices, shipments: p.shipments.filter((s) => ids.has(s.receipt) && s.shipped <= today), payments: p.payments.filter((x) => ids.has(x.receipt)), calls: p.calls.filter((x) => x.on < today).map(({ on: _on, ...x }) => x), days: p.days.filter((d) => d.day < today), returns: p.returns.filter((x) => ids.has(x.receipt)), members: p.members };
 }
 /** New things up to `total`. The `hot` kinds get enough to order from, starting with `first`, and no kind gets more than fits on one shelf. They have no shelf yet. */
 export function delivery(r: Rng, c: Cast, today: string, stock: Box[], total: number, from: number, hot: number, first?: string, k = 1): Box[] {

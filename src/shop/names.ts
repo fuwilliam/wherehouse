@@ -13,6 +13,9 @@ export const PLACES: Record<Table, { place: string; columns: Record<string, stri
   prices: { place: 'the price board', columns: { item: 'name', price: 'dollars', since: 'date the price started' } },
   days: { place: 'the wall calendar', columns: { day: 'one square' } },
   kits: { place: 'the packing list on the wall', columns: { kit: 'name of the kit', item: 'what goes in', qty: 'how many of it' } },
+  suppliers: { place: 'the phone list of suppliers', columns: { item: 'what they make', supplier: 'who it comes from' } },
+  returns: { place: 'the list at the returns desk', columns: { receipt: 'receipt number', qty: 'how many came back' } },
+  members: { place: 'the member cards', columns: { customer: 'name on the card', since: 'the day they joined' } },
 };
 /** What has to be readable for this slip. */
 export const showsOf = (x: Slip): Partial<Record<Table, string[]>> => JOB[x.job].shows;
