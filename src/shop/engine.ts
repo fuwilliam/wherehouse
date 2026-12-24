@@ -32,9 +32,10 @@ export const PERKS: Perk[] = [
 ];
 export const PERK = Object.fromEntries(PERKS.map((p) => [p.id, p]));
 /** What the workshop sells, day and night. All of it stays. The sorter and the lane are kept in `perks`, a machine in `machines`. */
-export interface Tool { id: 'machine' | 'crew' | 'lift'; name: string; text: string; cost: number; /** How often you can buy it. */ most: number }
+export interface Tool { id: 'machine' | 'answers' | 'crew' | 'lift'; name: string; text: string; cost: number; /** How often you can buy it. */ most: number }
 export const TOOLS: Tool[] = [
   { id: 'machine', name: 'Machine', text: 'Runs a query you wrote every morning. More people send slips.', cost: 100, most: 1 },
+  { id: 'answers', name: 'Answer machine', text: 'Runs a second query every morning, for slips that ask a question.', cost: 200, most: 1 },
   { id: 'crew', name: 'Auto sorter', text: 'Tidies stock every night, the way you last did.', cost: 90, most: 1 },
   { id: 'lift', name: 'Forklift lane', text: 'Searching a shelf costs 20% less.', cost: 80, most: 3 },
 ];
@@ -119,7 +120,7 @@ function lesson(s: State): State {
 }
 
 // ---- the run
-export interface Entry { day: number; done: { job: string; who: string; pay: number; sql: string }[]; missed: number; /** What the missed slips would have paid. */ lost: number; returned: number; /** What putting things back cost. */ back: number; /** Extra things that went to a slip's customer first. */ extra: Record<number, number>; best: number; runs: number; earned: number; searched: number; tidied: number; /** The machine had its turn today, or came too late for it. */ ran?: true; /** What it made. */ auto?: number }
+export interface Entry { day: number; done: { job: string; who: string; pay: number; sql: string }[]; missed: number; /** What the missed slips would have paid. */ lost: number; returned: number; /** What putting things back cost. */ back: number; /** Extra things that went to a slip's customer first. */ extra: Record<number, number>; best: number; runs: number; earned: number; searched: number; tidied: number; /** The machine had its turn today, or came too late for it. */ ran?: true; /** The same for the second machine, the one for questions. */ asked?: true; /** What the machines made. */ auto?: number }
 /** What one query did, line by line, for the receipt. */
 export interface Line { kind: 'slip' | 'bonus' | 'search' | 'back' | 'asked'; text: string; /** Missing for a question that hasn't been checked yet. */ amount?: number }
 export interface Bill { /** The receipt, line by line. The amounts add up to `total`. */ lines: Line[]; slips: number; together: number; perks: number; returns: number; search: number; fresh: number; style: number; total: number }
@@ -184,23 +185,25 @@ export function play(s: State, sql: string, { ruling: r, found }: Pick<Preview, 
 // ---- the workshop
 /** Opens on the first evening. */
 export const shopOpen = (s: State) => s.day > 0 && (s.phase === 'work' || s.phase === 'closed') && (s.day > 1 || (s.week ?? 1) > 1 || !!s.tries || s.phase === 'closed');
-const ownedOf = (s: State, id: Tool['id']) => (id === 'machine' ? s.machines?.length ?? 0 : s.perks.filter((p) => p === id).length);
-export const workshop = (s: State): (Tool & { owned: number })[] => TOOLS.map((t) => ({ ...t, cost: five(t.cost * sizeOf(s).pay), owned: ownedOf(s, t.id) }));
+const ownedOf = (s: State, id: Tool['id']) => (id === 'machine' ? Math.min(1, s.machines?.length ?? 0) : id === 'answers' ? Math.max(0, (s.machines?.length ?? 0) - 1) : s.perks.filter((p) => p === id).length);
+export const workshop = (s: State): (Tool & { owned: number })[] => TOOLS.filter((t) => t.id !== 'answers' || (!!s.machines?.length && (s.week ?? 1) > 1)).map((t) => ({ ...t, cost: five(t.cost * sizeOf(s).pay), owned: ownedOf(s, t.id) }));
+/** Machine 0 packs orders, machine 1 answers questions. Each has one turn a morning, 0 first. */
+const turn = (n: number): Partial<Entry> => (n ? { asked: true } : { ran: true }), hadTurn = (s: State, n: number) => (n ? s.today.asked : s.today.ran);
 /** Buys one step. A machine starts empty, and a sorter that was never shown how sorts by item. */
 export function build(s: State, id: Tool['id']): State {
-  const t = workshop(s).find((x) => x.id === id)!; if (!shopOpen(s) || t.owned >= t.most || s.money < t.cost) return s; const n = { ...s, money: s.money - t.cost };
-  return id === 'machine' ? { ...n, machines: [...(s.machines ?? []), ''], today: { ...s.today, ran: true } } : { ...n, perks: [...s.perks, id], layouts: id === 'crew' && !s.layouts.stock ? { ...s.layouts, stock: { how: 'cluster', by: ['item'] } } : s.layouts };
+  const t = workshop(s).find((x) => x.id === id); if (!t || !shopOpen(s) || t.owned >= t.most || s.money < t.cost) return s; const n = { ...s, money: s.money - t.cost };
+  return id === 'machine' || id === 'answers' ? { ...n, machines: [...(s.machines ?? []), ''], today: { ...s.today, ...turn(id === 'machine' ? 0 : 1) } } : { ...n, perks: [...s.perks, id], layouts: id === 'crew' && !s.layouts.stock ? { ...s.layouts, stock: { how: 'cluster', by: ['item'] } } : s.layouts };
 }
 /** Puts a query in the machine. It runs from tomorrow on. An empty one switches it off. */
-export const fit = (s: State, sql: string): State => ({ ...s, machines: [sql.trim(), ...(s.machines ?? []).slice(1)], draft: sql.trim() || s.draft, today: { ...s.today, ran: true } });
+export const fit = (s: State, sql: string, n = 0): State => ({ ...s, machines: (s.machines?.length ? s.machines : ['']).map((q, i) => (i === n ? sql.trim() : q)), draft: n ? s.draft : sql.trim() || s.draft, today: { ...s.today, ...turn(n) } });
 /** The query the machine still has to run this morning. */
-export const dueOf = (s: State): string | undefined => (s.phase === 'work' && s.day && !s.used && !s.today.ran ? s.machines?.[0] || undefined : undefined);
+export const dueOf = (s: State, n = 0): string | undefined => (s.phase === 'work' && s.day && !s.used && !hadTurn(s, n) ? s.machines?.[n] || undefined : undefined);
 /** The machine's turn. Without a preview the query didn't run, and nothing happens. It never counts as one of your queries. */
-export function automate(s: State, p?: Preview): State { const ran: State = { ...s, today: { ...s.today, ran: true } }; if (!p) return ran; const n = play(ran, dueOf(s)!, p, true); return { ...n, last: s.last, today: { ...n.today, auto: n.money - s.money } }; }
+export function automate(s: State, p?: Preview, which = 0): State { const ran: State = { ...s, today: { ...s.today, ...turn(which) } }; if (!p) return ran; const n = play(ran, dueOf(s, which)!, p, true); return { ...n, last: s.last, today: { ...n.today, auto: (s.today.auto ?? 0) + n.money - s.money } }; }
 /** The day as it was before anything went out, to try a machine's query on. */
 export const morningOf = (s: State): State => ({ ...s, phase: 'work', used: 0, done: [], gone: [], rush: false, stock: [...s.stock, ...s.gone].sort((a, b) => a.shelf - b.shelf || a.tag - b.tag), today: entry(s.day) });
 /** What to start from when a machine is loaded: what's in it, or the query that filled the most orders so far this week. */
-export function draftOf(s: State): string { const n = new Map<string, number>(); for (const e of [...s.log, s.today]) for (const d of e.done) if (RAIL.includes(d.job)) n.set(d.sql, (n.get(d.sql) ?? 0) + 1); return s.machines?.[0] || s.draft || [...n].reverse().sort((a, b) => b[1] - a[1])[0]?.[0] || ''; }
+export function draftOf(s: State, which = 0): string { if (which) return s.machines?.[which] ?? ''; const n = new Map<string, number>(); for (const e of [...s.log, s.today]) for (const d of e.done) if (RAIL.includes(d.job)) n.set(d.sql, (n.get(d.sql) ?? 0) + 1); return s.machines?.[0] || s.draft || [...n].reverse().sort((a, b) => b[1] - a[1])[0]?.[0] || ''; }
 /** Points at the `orders` table when it starts to help: one order was filled by hand, more are waiting, and it was never used. */
 export function hintOf(s: State): { table: Table; text: string; sql: string } | undefined { const waiting = openOf(s).filter((x) => RAIL.includes(x.job)).length; return s.phase === 'work' && waiting > 0 && !s.seen.includes('orders') && (s.day ? s.log.some((e) => e.done.some((d) => RAIL.includes(d.job))) || s.today.done.some((d) => RAIL.includes(d.job)) : s.step === LESSONS - 1) ? { table: 'orders', text: 'Order slips are also rows in a table called orders. Looking at it is free.', sql: 'select * from orders' } : undefined; }
 /** Closes early, or because the day is over. */
