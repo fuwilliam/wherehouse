@@ -3,7 +3,7 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/'), text = 'You run a wa
 ---
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>Wherehouse</title><meta name="description" content={text} /><meta property="og:title" content="Wherehouse" /><meta property="og:description" content={text} /><link rel="icon" href={`${base}favicon.svg`} />
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin /><link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=DM+Mono:wght@400;500&family=VT323&display=swap" rel="stylesheet" /></head>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin /><link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet" /></head>
 <body><canvas></canvas>
 <header><h1>Wherehouse</h1><b class="day"></b><span class="left"></span><span class="rent"></span><b class="delta" aria-hidden="true"></b><strong class="cash"></strong></header>
 <nav><button class="hint">Hint</button><button class="shut" hidden>Close for today</button><button class="skip" hidden>Skip practice</button><button class="week">Start over</button><button class="learn">Practice</button><button class="mute">Sound off</button></nav>
