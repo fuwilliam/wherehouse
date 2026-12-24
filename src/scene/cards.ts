@@ -21,16 +21,14 @@ export const perk = (title: string, text: string, cost: string, note = '') => (g
 export const review = (who: string, stars: number, text: string) => (g: G) => { for (let i = 0; i < 5; i++) { g.fillStyle = i < stars ? '#c96a00' : '#c9bda3'; g.beginPath(); for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + (k * Math.PI) / 5, r = k % 2 ? 11 : 26; g.lineTo(60 + i * 60 + Math.cos(a) * r, 66 + Math.sin(a) * r); } g.closePath(); g.fill(); } g.fillStyle = INK; body(g, text, 112, 240, 54, 32); g.fillStyle = DIM; fit(g, who, 40, 572); g.fillText(who, 34, 396); };
 /** The label under a crate: how many are in it, and how many of them the query takes. */
 export const LW = 424; /** What the things in a crate have on them, as far as today's slips ask for it. */
-export interface Inside { stickers?: [string | null, number][]; dates?: string; twice?: number }
-const DOTS: Record<string, string> = { red: '#d0281c', blue: '#1f5fd0', green: '#1f8f4a', white: '#ffffff' };
+export interface Inside { dates?: string; twice?: number }
 const inside = (g: G, x: Inside) => {
-  const parts: { text: string; dot?: string; color?: string }[] = [...(x.twice ? [{ text: `${x.twice} twice`, color: '#b3261a' }] : []), ...(x.stickers ?? []).map(([c, n]) => (c ? { text: `${n}`, dot: DOTS[c] ?? '#888' } : { text: `${n} null`, color: DIM })), ...(x.dates ? [{ text: x.dates, color: DIM }] : [])];
-  let size = 40, w = 0; do { font(g, size, 700, MONO); w = parts.reduce((a, p) => a + g.measureText(p.text).width + (p.dot ? size * 0.85 : 0) + 18, -18); } while (w > LW - 24 && (size -= 2) > 20);
-  let at = (LW - w) / 2; for (const p of parts) { if (p.dot) { g.fillStyle = p.dot; g.beginPath(); g.arc(at + size * 0.35, 106 - size * 0.33, size * 0.33, 0, 7); g.fill(); g.strokeStyle = '#0004'; g.lineWidth = 2; g.stroke(); at += size * 0.85; } g.fillStyle = p.color ?? INK; g.fillText(p.text, at, 106); at += g.measureText(p.text).width + 18; }
+  const parts: { text: string; color: string }[] = [...(x.twice ? [{ text: `${x.twice} twice`, color: '#b3261a' }] : []), ...(x.dates ? [{ text: x.dates, color: DIM }] : [])];
+  let size = 40, w = 0; do { font(g, size, 700, MONO); w = parts.reduce((a, p) => a + g.measureText(p.text).width + 18, -18); } while (w > LW - 24 && (size -= 2) > 20);
+  let at = (LW - w) / 2; for (const p of parts) { g.fillStyle = p.color; g.fillText(p.text, at, 106); at += g.measureText(p.text).width + 18; }
 };
 export const crateTag = (item: string, n: number, take = 0, info?: Inside) => (g: G, h: number) => { g.fillStyle = take ? '#ffe2a6' : '#d9cdb4'; g.fillRect(0, 0, LW, h); g.fillStyle = INK; const text = `${take ? `${take} of ` : ''}${n} ${n === 1 ? item : plural(item)}`; fit(g, text, 62, LW - 28, 700, MONO); g.textAlign = 'center'; g.fillText(text, LW / 2, info ? 56 : 68); g.textAlign = 'left'; if (info) inside(g, info); };
 /** The label under a thing: its item and tag, and the other columns that are needed today. */
-export const tag = (item: string, no: number, twice: boolean, sticker: string | null | undefined, date: string | undefined) => (g: G, h: number) => {
-  g.fillStyle = '#d9cdb4'; g.fillRect(0, 0, LW, h); let room = LW - 28;
-  if (sticker !== undefined) { font(g, 42, 700, MONO); const w = g.measureText(sticker ?? 'null').width + (sticker ? 32 : 0); if (sticker) { g.fillStyle = { red: '#d0281c', blue: '#1f5fd0', green: '#1f8f4a', white: '#ffffff' }[sticker] ?? '#888'; g.beginPath(); g.arc(LW - w, 36, 13, 0, 7); g.fill(); g.strokeStyle = '#0004'; g.lineWidth = 2; g.stroke(); } g.textAlign = 'right'; g.fillStyle = sticker ? INK : DIM; g.fillText(sticker ?? 'null', LW - 14, 50); g.textAlign = 'left'; room -= w + 22; }
-  g.fillStyle = INK; fit(g, item, 60, room, 700, MONO); g.fillText(item, 14, 52); const small = date ? (twice ? 34 : 38) : 44; font(g, small, 700, MONO); g.fillStyle = DIM; g.fillText(`tag ${no}`, 14, 102); if (twice) { const w = g.measureText(`tag ${no} `).width; g.fillStyle = '#b3261a'; g.fillText('x2', 14 + w, 102); } if (date) { g.textAlign = 'right'; g.fillStyle = DIM; g.fillText(date, LW - 14, 102); g.textAlign = 'left'; } };
+export const tag = (item: string, no: number, twice: boolean, date: string | undefined) => (g: G, h: number) => {
+  g.fillStyle = '#d9cdb4'; g.fillRect(0, 0, LW, h);
+  g.fillStyle = INK; fit(g, item, 60, LW - 28, 700, MONO); g.fillText(item, 14, 52); const small = date ? (twice ? 34 : 38) : 44; font(g, small, 700, MONO); g.fillStyle = DIM; g.fillText(`tag ${no}`, 14, 102); if (twice) { const w = g.measureText(`tag ${no} `).width; g.fillStyle = '#b3261a'; g.fillText('x2', 14 + w, 102); } if (date) { g.textAlign = 'right'; g.fillStyle = DIM; g.fillText(date, LW - 14, 102); g.textAlign = 'left'; } };
