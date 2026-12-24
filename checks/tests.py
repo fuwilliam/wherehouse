@@ -1,7 +1,7 @@
 # Every rules test, in separate processes, six at a time. About a minute: python3 checks/tests.py
 import os, subprocess as sp, tempfile, re, time, concurrent.futures as cf
-E='src/shop/engine.test.ts'; G='src/shop/growth.test.ts'; S='^slips, on real DuckDB '
-jobs=[([G],'career: average'),([G],'career: expert'),([G],'career: exact'),([G],'career: literals'),([G],'^(?!career)'),(['src/shop/sizes.test.ts'],'with (8|16) '),(['src/shop/sizes.test.ts'],'with (1|2|4) '),(['src/shop/bots.test.ts'],'coin toss'),(['src/shop/bots.test.ts'],'expert'),([E],S+'(every|a week|nothing)'),([E],S+'(?!every|a week|nothing)'),([E],'^(?!slips)'),(['src/shop/mistakes.test.ts','src/sql.test.ts','src/game'],'.')]
+E='src/shop/engine.test.ts'; G='src/shop/growth.test.ts'; S='^slips, on real DuckDB '; W='src/shop/workshop.test.ts'
+jobs=[([G],'career: average'),([G],'career: expert'),([G],'career: exact'),([G],'career: literals'),([G],'^(?!career)'),(['src/shop/sizes.test.ts'],'with (8|16) '),(['src/shop/sizes.test.ts'],'with (1|2|4) '),(['src/shop/bots.test.ts'],'coin toss'),(['src/shop/bots.test.ts'],'expert'),([E],S+'(every|a week|nothing)'),([E],S+'(?!every|a week|nothing)'),([E],'^(?!slips)'),([W],'^(?!machine: )'),([W],'machine: simple'),([W],'machine: exact'),([W],'machine: average'),([W],'machine: expert'),(['src/shop/mistakes.test.ts','src/sql.test.ts','src/game'],'.')]
 d=tempfile.mkdtemp()
 def go(j):
     t=time.time(); r=sp.run(['npx','vitest','run',*j[0],'-t',j[1]],capture_output=True,text=True,cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))); o=re.sub(r'\x1b\[\d+m','',r.stdout+r.stderr); open(f'{d}/{jobs.index(j)}.log','w').write(o)

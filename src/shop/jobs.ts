@@ -27,8 +27,10 @@ const dupKey = (s: World['scans'][0]) => `${s.tag}|${s.door}|${s.scanned}`, late
 const sold = (w: World, item: string, who?: string) => sum(w.sales.filter((s) => s.item === item && (!who || s.customer === who)), (s) => s.qty);
 const last = (w: World, who?: string) => by(w, who).at(-1);
 /** Every order on the rail at once: each customer's own things, in the right amount. Longer on days when something is different. */
-const packAll = (as: Args[], w: World, narrow?: boolean) => {
-  const vague = w.orders.some((o) => !o.item), from = vague ? 'wanted' : 'orders', doubled = uniq(w.stock.map((b) => b.tag)).length < w.stock.length, things = doubled ? 'things' : 'stock', named = w.orders.map((o) => o.item).filter(Boolean), same = uniq(named).length < named.length, rail = same ? 'places' : from, old = as.some((a) => a.oldest);
+const packAll = (as: Args[], w: World, narrow?: boolean) => { const named = w.orders.map((o) => o.item).filter(Boolean); return packFor({ again: w.orders.some((o) => !o.item), doubled: uniq(w.stock.map((b) => b.tag)).length < w.stock.length, same: uniq(named).length < named.length, oldest: as.some((a) => a.oldest) }, narrow); };
+/** The same for a morning where these things may be different. */
+export const packFor = ({ again: vague, doubled, same, oldest: old }: { again?: boolean; doubled?: boolean; same?: boolean; oldest?: boolean }, narrow?: boolean) => {
+  const from = vague ? 'wanted' : 'orders', things = doubled ? 'things' : 'stock', rail = same ? 'places' : from;
   const steps = [
     ...(vague ? ['last_sales as (\n    select\n        customer,\n        item\n    from sales\n    qualify row_number() over (partition by customer order by sold desc) = 1\n)', 'wanted as (\n    select\n        orders.slip,\n        orders.customer,\n        orders.qty,\n        coalesce(orders.item, last_sales.item) as item\n    from orders\n    left join last_sales on orders.customer = last_sales.customer\n)'] : []),
     ...(doubled ? [`things as (\n    select distinct\n        tag,\n        item${old ? ',\n        arrived' : ''}\n    from stock${narrow ? `\n    where item in (select ${from}.item from ${from})` : ''}\n)`] : []),
@@ -38,6 +40,8 @@ const packAll = (as: Args[], w: World, narrow?: boolean) => {
   ];
   return `with ${steps.join(',\n\n')}\n\nselect\n    numbered.tag,\n    ${rail}.customer\nfrom numbered\ninner join ${rail}\n    on\n        numbered.item = ${rail}.item\n        ${same ? 'and numbered.place > places.last_place - places.qty\n        and numbered.place <= places.last_place' : `and numbered.place <= ${rail}.qty`}`;
 };
+/** One query for any morning. It's what a machine ends up with after a few improvements. */
+export const EVERY = packFor({ again: true, doubled: true, same: true, oldest: true }, true);
 const runs = (w: World) => { const ds = uniq(w.sales.map((s) => s.sold)).sort(); let best = 0, n = 0; ds.forEach((d, i) => { n = i && Date.parse(d) - Date.parse(ds[i - 1]) === 864e5 ? n + 1 : 1; best = Math.max(best, n); }); return best; };
 const passed = (w: World, a: Args) => { let t = 0; for (const [d, xs] of [...group(by(w, a.customer), (s) => s.sold)].sort()) { t += sum(xs, (s) => s.qty * s.price); if (t > a.amount!) return String(d); } return ''; };
 const pieces = (w: World, who?: string) => [...group(by(w, who), (s) => s.item)].map(([item, xs]) => ({ item: String(item), n: sum(xs, (s) => s.qty), rows: xs.length })).sort((a, b) => b.n - a.n);

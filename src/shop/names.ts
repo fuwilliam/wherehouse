@@ -20,11 +20,13 @@ export const PLACES: Record<Table, { place: string; columns: Record<string, stri
 /** What has to be readable for this slip. */
 export const showsOf = (x: Slip): Partial<Record<Table, string[]>> => JOB[x.job].shows;
 /** The tables and columns that are loaded, in order. Practice starts with fewer columns, and `arrived` shows up on the first day someone asks for the oldest. */
-export const schemaOf = (s: State): { table: Table; place: string; columns: string[] }[] => shownOf(s).map((table) => ({ table, place: PLACES[table].place, columns: table !== 'stock' ? columnsOf(table) : s.day ? columnsOf(table).filter((c) => c !== 'arrived' || twistsOf(s.seed).some((x, d) => d <= s.day && x.includes('oldest'))) : ['tag', 'item', ...(s.step ? ['sticker'] : []), 'shelf'] }));
+export const schemaOf = (s: State): { table: Table; place: string; columns: string[] }[] => shownOf(s).map((table) => ({ table, place: PLACES[table].place, columns: table !== 'stock' ? columnsOf(table) : s.day ? columnsOf(table).filter((c) => c !== 'arrived' || twistsOf(s.seed).some((x, d) => d <= s.day && x.includes('oldest')) || (s.week ?? 1) > 1 || !!s.tries) : ['tag', 'item', ...(s.step ? ['sticker'] : []), 'shelf'] }));
+/** The tables that can be used. With a machine that's also `sales`, for whoever wants the same as last time, and what its query reads, even on days nobody asks about them. */
+export const knownOf = (s: State): ReturnType<typeof schemaOf> => { const all = schemaOf(s), own = s.machines?.length ? TABLES.filter((t) => !all.some((x) => x.table === t) && (t === 'sales' || s.machines!.some((q) => new RegExp(`\\b(from|join)\\s+${t}\\b|,\\s*${t}\\b`, 'i').test(q)))) : []; return [...all, ...own.map((table) => ({ table, place: PLACES[table].place, columns: columnsOf(table) }))]; };
 /** For `worldSql`. */
-export const loadedOf = (s: State): Partial<Record<Table, string[]>> => Object.fromEntries(schemaOf(s).map((x) => [x.table, x.columns]));
+export const loadedOf = (s: State): Partial<Record<Table, string[]>> => Object.fromEntries(knownOf(s).map((x) => [x.table, x.columns]));
 
 /** DuckDB's message as what to do next, with the names that do exist. */
 export function explain(s: State, sql: string, message: string): string {
-  const all = schemaOf(s), c = castOf(s); return whatNext(sql, message, all, TABLES.filter((t) => !all.some((x) => x.table === t)), [...c.items, ...c.colors, ...c.customers]);
+  const all = knownOf(s), c = castOf(s); return whatNext(sql, message, all, TABLES.filter((t) => !all.some((x) => x.table === t)), [...c.items, ...c.colors, ...c.customers]);
 }
