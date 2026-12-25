@@ -1,6 +1,6 @@
 // The second machine. Every open question slip is a row in the table `questions`, and a result with a `slip` column answers them one by one.
 // Everything about that is in here: the table, what counts as an answer, what the machine may say before it runs, the work that's left for the player, and the best query there is.
-import { makeRng } from '../contract'; import type { Result } from '../sql'; import { JOB, RAIL } from './jobs'; import { cell, wantOf, type Slip } from './judge'; import { mix, type Question, type World } from './world'; import { morningOf, openOf, play, type Preview, type State } from './engine';
+import { makeRng } from '../contract'; import type { Result } from '../sql'; import { JOB, RAIL } from './jobs'; import { cell, right as hits, wantOf, type Slip } from './judge'; import { mix, type Question, type World } from './world'; import { morningOf, openOf, play, type Preview, type State } from './engine';
 
 // ---- the table
 /** The word in the `asks` column, by kind of slip. It's on the paper too. A kind that isn't here goes by its own name. */
@@ -16,8 +16,8 @@ export const markOf = (s: State, x: Slip): [string, string][] | undefined => (an
 
 // ---- judging
 type Cell = ReturnType<typeof cell>; type Shape = 'number' | 'day' | 'word';
-/** 420, '420', ' 420.0 ' and '$1,420' are numbers. In one column with words and days they come as text. */
-export const numberIn = (c: Cell | undefined): number | undefined => (typeof c === 'number' ? c : typeof c === 'string' && /^\s*-?\$?(\d+|\d{1,3}(,\d{3})+)(\.\d*)?\s*$/.test(c) ? +c.replace(/[$,]/g, '') : undefined);
+/** 420, '420', ' 420.0 ', '$1,420' and '42%' are numbers. In one column with words and days they come as text. */
+export const numberIn = (c: Cell | undefined): number | undefined => (typeof c === 'number' ? c : typeof c === 'string' && /^\s*-?\$?(\d+|\d{1,3}(,\d{3})+)(\.\d*)?\s*%?\s*$/.test(c) ? +c.replace(/[$,%]/g, '') : undefined);
 const shapeOf = (c: Cell): Shape | undefined => (c === null || c === undefined || (typeof c === 'string' && !c.trim()) ? undefined : numberIn(c) !== undefined ? 'number' : typeof c === 'string' && /^\d{4}-\d\d-\d\d$/.test(c) ? 'day' : 'word');
 const plain = (c: Cell): string | number => numberIn(c) ?? String(c).trim().toLowerCase(), alike = (a: Cell, b: Cell) => { const x = plain(a), y = plain(b); return typeof x === 'number' && typeof y === 'number' ? Math.abs(x - y) < 0.005 : x === y; };
 export interface Answers { done: number[]; /** Slips that got an answer, right or wrong. */ asks: number[]; /** Why an answer is wrong. Also for slips that aren't in `asks`: rows that could mean more than one thing. That's no answer, and it doesn't depend on what's right. */ notes: { slip: number; text: string }[]; /** Rows for other slips. */ rest: Result['rows'] }
@@ -35,7 +35,7 @@ export function slipAnswers(slips: Slip[], w: World, r: Result): Answers | undef
     if (fits.length > 1 && at === undefined) { out.notes.push({ slip: s.id, text: `${fits.length} columns could be the answer. Call the right one answer` }); continue; }
     const got = at === undefined ? [] : rows.map((x) => x[at]).filter((c) => shapeOf(c)), kinds = got.filter((c, i) => got.findIndex((d) => alike(c, d)) === i);
     if (want.type === 'value' && kinds.length > 1) { out.notes.push({ slip: s.id, text: `${kinds.length} different answers` }); continue; }
-    const extra = kinds.filter((c) => !right.some((x) => alike(c, x))).length, missing = right.filter((x) => !kinds.some((c) => alike(c, x))).length; out.asks.push(s.id);
+    const ok = (c: Cell, x: Cell) => alike(c, x) || (want.type === 'value' && hits(want, numberIn(c) ?? c)), extra = kinds.filter((c) => !right.some((x) => ok(c, x))).length, missing = right.filter((x) => !kinds.some((c) => ok(c, x))).length; out.asks.push(s.id);
     if (!extra && !missing && (want.type === 'value' || kinds.length === got.length)) out.done.push(s.id); else out.notes.push({ slip: s.id, text: want.type === 'value' || at === undefined ? 'wrong answer' : missing || extra ? [missing && `${missing} missing`, extra && `${extra} too many`].filter(Boolean).join(', ') : 'some are listed twice' });
   }
   return out;

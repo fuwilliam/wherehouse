@@ -8,12 +8,13 @@ const owner = (i: number, second = BEST, weeks = 2): State => nextWeek({ ...newW
 const find = (ok: (s: State) => boolean): State => { for (let i = 0; i < 60; i++) { let s = owner(i); for (let d = 1; d <= 5; d++) { if (ok(s)) return s; if (d < 5) s = next(close(s)); } } throw new Error('no such day'); }, value = (s: State, x: Slip) => { const w = wantOf(x, truthOf(s)); return w.type === 'value' ? w.is : undefined; }, numbers = (s: State) => asked(s).filter((x) => typeof value(s, x) === 'number');
 const q = (x: string | number | null) => (x === null ? 'null' : typeof x === 'number' ? String(x) : `'${x}'`), rows = (xs: [string | number | null, string | number | null][], as = 'slip, answer') => `select * from (values ${xs.map((x) => `(${x.map(q).join(', ')})`).join(', ')}) as t (${as})`;
 
+const ever = new Set<string>();
 for (const w of [1, 2, 3, 4]) it(`the best query answers every question, week ${w}`, async () => {
-  const bad: string[] = [], seen = new Set<string>(); for (let i = 0; i < 25; i++) { let s = owner(i + 25 * w, BEST, w); for (let d = 1; d <= 5; d++) { if (asked(s).length) {
+  const bad: string[] = [], seen = new Set<string>(); for (let i = 0; i < 25; i++) { let s = owner(i + 25 * w, BEST, w); for (let d = 1; d <= 5; d++) { if (!asked(s).length) bad.push(`${i} ${d} no questions`); else {
     // Only with the tables the game loads that morning.
     await new Promise((ok) => setTimeout(ok)); await db.exec(ALL.map((t) => `drop table if exists ${t}`).join('; ')); await db.exec(worldSql(tablesOf(s), knownOf(s).map((t) => t.table), loadedOf(s))); const p = preview(s, BEST, await db.plan(BEST), await db.query(BEST), true), t = automate(s, p, 1);
     asked(s).forEach((x) => seen.add(x.job)); if (!asked(s).every((x) => p.ruling.done.includes(x.id)) || p.ruling.notes.length || p.ruling.returned.length) bad.push(`${i} ${d} ${JSON.stringify(p.ruling)}`); if (asked(t).length || t.phase !== 'work' || t.used) bad.push(`${i} ${d} day`); const mine = kindsIn(answerFor(asked(s).map((x) => x.job))); if (mine.length !== new Set(asked(s).map((x) => x.job)).size) bad.push(`${i} ${d} kinds`); } if (d < 5) s = next(close(s)); } }
-  expect(bad.slice(0, 5).join('\n')).toBe(''); expect(seen.size).toBeGreaterThan(14);
+  expect(bad.slice(0, 5).join('\n')).toBe(''); for (const x of seen) ever.add(x); expect(seen.size).toBeGreaterThan(20); if (w === 4 && ever.size > seen.size) expect([...ANSWERS].filter((x) => !ever.has(x))).toEqual([]);
 }, 120000);
 it('every kind of question has a word, a branch and a row that says which one it is', () => {
   const kinds = JOBS.filter((j) => j.kind !== 'Pick').map((j) => j.id); expect([...ANSWERS].sort()).toEqual([...kinds].sort()); expect(new Set(kinds.map(asksOf)).size).toBe(kinds.length); for (const k of kinds) expect(ASKS[k]).toMatch(/^[a-z]{3,9}$/); expect(kindsIn(BEST)).toEqual(ANSWERS); expect(answerFor([])).toBe('');

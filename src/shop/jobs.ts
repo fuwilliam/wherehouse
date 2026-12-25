@@ -7,7 +7,7 @@ export type Args = { shelf?: number; who?: string; item?: string; color?: string
 /** Kinds that are written in the `orders` table, so one join can pack them all. */
 export const RAIL = ['order', 'oldest', 'again'];
 /** boxes: exactly these, or so many of each item. value: one number, word or day, next to its key if there are several. list: exactly these keys, looking only at rows inside the scope. */
-export type Want = { type: 'boxes'; ids?: Set<number>; lines?: Line[] } | { type: 'value'; key?: string; is: string | number; /** Before rounding. Any number that rounds to `is` counts, however it was rounded. */ exact?: number } | { type: 'list'; key: string; ids: Set<string | number>; scope: Set<string | number> };
+export type Want = { type: 'boxes'; ids?: Set<number>; lines?: Line[] } | { type: 'value'; key?: string; is: string | number; /** Before rounding. That counts too, also with one decimal or more. */ exact?: number } | { type: 'list'; key: string; ids: Set<string | number>; scope: Set<string | number> };
 /** What someone has to know to write the basic answer. */
 export type Skill = 'where' | 'limit' | 'agg' | 'group' | 'union' | 'subquery' | 'distinct' | 'text' | 'null' | 'join' | 'window';
 export interface Job {
