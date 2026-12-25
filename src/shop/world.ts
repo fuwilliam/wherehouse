@@ -14,7 +14,9 @@ export interface Kit { kit: string; item: string; qty: number }
 export interface Return { receipt: number; qty: number }
 export interface Supplier { item: string; supplier: string }
 export interface Member { customer: string; since: string }
-export interface World { stock: Box[]; orders: Order[]; sales: Sale[]; shipments: Shipment[]; payments: Payment[]; scans: Scan[]; calls: Call[]; prices: Price[]; days: { day: string }[]; kits: Kit[]; suppliers: Supplier[]; returns: Return[]; members: Member[] }
+/** One open slip that asks something. `id` is the slip's own, for the game. */
+export interface Question { id: number; slip: number; customer: string; asks: string; about: string | null; day: string | null; amount: number | null }
+export interface World { stock: Box[]; orders: Order[]; sales: Sale[]; shipments: Shipment[]; payments: Payment[]; scans: Scan[]; calls: Call[]; prices: Price[]; days: { day: string }[]; kits: Kit[]; suppliers: Supplier[]; returns: Return[]; members: Member[]; questions: Question[] }
 export type Table = keyof World;
 /** How many things one spot on a shelf holds. It grows with the warehouse. */
 export const deep = (w: World): number => (w as World & { deep?: number }).deep ?? 1;
@@ -27,6 +29,7 @@ const TYPES: Record<Table, Record<string, string>> = {
   shipments: { receipt: 'integer', shipped: 'date' }, payments: { receipt: 'integer', amount: 'integer' }, scans: { scan: 'integer', tag: 'integer', door: 'varchar', scanned: 'timestamp' }, calls: { customer: 'varchar', item: 'varchar' },
   prices: { item: 'varchar', price: 'integer', since: 'date' }, days: { day: 'date' }, kits: { kit: 'varchar', item: 'varchar', qty: 'integer' },
   suppliers: { item: 'varchar', supplier: 'varchar' }, returns: { receipt: 'integer', qty: 'integer' }, members: { customer: 'varchar', since: 'date' },
+  questions: { slip: 'integer', customer: 'varchar', asks: 'varchar', about: 'varchar', day: 'date', amount: 'integer' },
 };
 export const columnsOf = (t: Table) => Object.keys(TYPES[t] ?? {}), TABLES = Object.keys(TYPES) as Table[], either = (xs: string[]) => (xs.length < 2 ? xs.join() : `${xs.slice(0, -1).join(', ')} or ${xs.at(-1)}`);
 /** `columns` leaves out what practice doesn't show yet. */
