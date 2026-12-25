@@ -1,5 +1,5 @@
 // What a result does to the counter. Rows with a tag are things going out. Anything else is an answer.
-import type { Result } from '../sql'; import { JOB, type Args, type Want } from './jobs'; import { type World } from './world';
+import type { Result } from '../sql'; import { JOB, type Args, type Want } from './jobs'; import { type World } from './world'; import { slipAnswers, isQuestion, numberIn } from './questions';
 export interface Slip { id: number; job: string; who: string; pay: number; reward?: 'tidy'; /** Comes in after this many tries, or when there's nothing else left to do. */ later?: number; args: Args }
 type Cell = string | number | boolean | null;
 const DAY = /^\d{4}-\d\d-\d\d/;
@@ -66,7 +66,7 @@ function unclear(asked: Asked[], r: Result, names: Names, asks: number[]): strin
   if (all.length === 1) { const named = all[0].filter((c) => typeof c === 'string' && names.has(low(c)) && !names.get(low(c))).length; if (named > 1) return `Two names in one row. ${own}`; for (const sort of ['number', 'day'] as const) { const slips = missed.filter((o) => o.sort === sort).length, n = valuesIn(all, sort).length; if (!named && slips && n > slips && n < 7) return `${but(sort, n, '', slips)} Leave out the rest.`; } return all[0].length > 1 && !named && all[0].some((c) => sortOf(c) === 'word' && !names.has(low(c))) && missed.some((o) => valuesIn(all, o.sort, undefined, names).length) ? `It's not clear which slip this is for. ${own}` : undefined; }
   // Only for a short list with something in it that isn't from the data, or without any name: that's someone answering, not someone looking.
   const rest = all.filter((x) => !open.some((o) => rowsFor([x], o.want, names).length)); if (r.columns.length > 1 && rest.length <= open.length + 1 && rest.some((x) => !x.some((c) => names.has(low(c)) && !names.get(low(c))) && x.some((c) => sortOf(c) === 'word' && !names.has(low(c))) && missed.some((o) => valuesIn([x], o.sort, undefined, names).length))) return "Some rows don't say who or what they're about. Start each with a customer or item.";
-  return r.columns.length > 1 && all.length <= open.length + 1 && rest.some((x) => x.filter((c) => c !== null).length === 1) ? `Some rows have no name. ${own}` : undefined;
+  return r.columns.length > 1 && all.length <= open.length + 1 && !rest.some((x) => x.some((c) => names.has(low(c)))) && rest.some((x) => x.filter((c) => c !== null).length === 1) ? `Some rows have no name. ${own}` : undefined;
 }
 /** One order's box: the things that belong in it, the ones that come back, and how many are missing. It ships if nothing is missing. */
 export interface Packed { slip: number; who: string; tags: number[]; extra: number[]; missing: number; ships: boolean }
@@ -74,6 +74,8 @@ export interface Ruling { done: number[]; sent: number[]; returned: number[]; bo
 /** Whatever the query looks like, a right result is right. A result without a `tag` that answers nothing is only a look. */
 export function rule(slips: Slip[], w: World, r: Result): Ruling {
   const out: Ruling = { done: [], sent: [], returned: [], boxes: [], notes: [], asks: [], look: false }, bare: Slip[] = [], names = namesOf(w), asked = slips.map((s) => ({ id: s.id, want: wantOf(s, w) }));
+  // With question slip numbers in it every slip is judged on its own. Rows with a tag can be there for orders at the same time.
+  const q = slipAnswers(slips, w, r); if (q) { const tag = r.columns.find((c) => c.toLowerCase() === 'tag'), more = tag && q.rest.length ? rule(slips.filter((s) => !isQuestion(s)), w, { ...r, rows: q.rest.map((x) => ({ ...x, [tag]: numberIn(x[tag] as Cell) ?? null })) }) : { ...out, look: true }; return { ...more, done: [...q.done, ...more.done], notes: [...q.notes, ...more.notes], asks: q.asks, look: !q.asks.length && more.look }; }
   for (const s of slips) {
     const want = wantOf(s, w); if (want.type === 'boxes') continue; const a = answers(want, r, around(want, asked, names)); if (a === undefined) continue; out.asks.push(s.id); if (a) { out.notes.push({ slip: s.id, text: a }); continue; }
     if (want.type === 'value' && want.key !== undefined && !r.rows.some((x) => r.columns.some((c) => about(cell(x[c]), want.key!)))) bare.push(s); else out.done.push(s.id);
