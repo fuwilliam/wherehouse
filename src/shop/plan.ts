@@ -31,4 +31,4 @@ export function planNext(r: Rng, twists: string[][], orders: number[], desks: De
     if (best) return best.map((d, n): Plan => { const own = twists[n].filter((x) => x === 'oldest' || x === 'again'); return [...(n ? [['order', orders[n] - own.length - (twists[n].includes('same') ? 1 : 0)] as Plan[0]] : []), ...own.map((x): Plan[0] => [x, 1]), ...d.map((x): Plan[0] => [x, 1])]; }); }
   throw new Error('No plan for next week');
 }
-const LISTS = ['unshipped', 'above'], WORDS = ['favorite', 'first', 'second', 'cameback'];
+export const LISTS = ['unshipped', 'above'], /** Their answer is an item. */ WORDS = ['favorite', 'first', 'second', 'cameback'];

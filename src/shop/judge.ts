@@ -1,5 +1,5 @@
 // What a result does to the counter. Rows with a tag are things going out. Anything else is an answer.
-import type { Result } from '../sql'; import { JOB, type Args, type Want } from './jobs'; import { type World } from './world'; import { slipAnswers, isQuestion, numberIn } from './questions';
+import type { Result } from '../sql'; import { JOB, type Args, type Want } from './jobs'; import { good, type World } from './world'; import { slipAnswers, isQuestion, numberIn } from './questions';
 export interface Slip { id: number; job: string; who: string; pay: number; reward?: 'tidy'; /** Comes in after this many tries, or when there's nothing else left to do. */ later?: number; args: Args }
 type Cell = string | number | boolean | null;
 const DAY = /^\d{4}-\d\d-\d\d/;
@@ -90,7 +90,7 @@ export function rule(slips: Slip[], w: World, r: Result): Ruling {
   out.asks = []; out.notes = []; out.sent = tags; if (!tags.length) { out.look = true; return out; }
   type P = { s: Slip; want: Extract<Want, { type: 'boxes' }> }; const picks = slips.map((s) => ({ s, want: wantOf(s, w) })).filter((x): x is P => x.want.type === 'boxes');
   /** What belongs in this box out of what's there, and how many it still needs. */
-  const fit = ({ want }: P, from: number[]) => { if (want.ids) { const got = from.filter((x) => want.ids!.has(x)); return { got, missing: want.ids.size - got.length }; } const got: number[] = []; let missing = 0; for (const l of want.lines!) { const have = from.filter((x) => stock.get(x)!.item === l.item && !got.includes(x)).slice(0, l.qty); got.push(...have); missing += l.qty - have.length; } return { got, missing }; };
+  const fit = ({ want }: P, from: number[]) => { if (want.ids) { const got = from.filter((x) => want.ids!.has(x)); return { got, missing: want.ids.size - got.length }; } const got: number[] = []; let missing = 0; for (const l of want.lines!) { const have = from.filter((x) => stock.get(x)!.item === l.item && good(stock.get(x)!) && (!l.sticker || stock.get(x)!.sticker === l.sticker) && !got.includes(x)).slice(0, l.qty); got.push(...have); missing += l.qty - have.length; } return { got, missing }; };
   /** Shares things out between orders, first come first served. If that leaves something over, every other order gets a try at going first. */
   const share = (ps: P[], from: number[]) => {
     const way = (order: P[]) => { const free = new Set(from), full: { p: P; got: number[]; missing: number }[] = []; for (const p of order) { const f = fit(p, [...free]); if (!f.missing && f.got.length) { f.got.forEach((x) => free.delete(x)); full.push({ p, ...f }); } } const part = order.filter((p) => !full.some((x) => x.p === p)).map((p) => ({ p, ...fit(p, [...free]) })).filter((x) => x.got.length).sort((a, b) => b.got.length - a.got.length);
