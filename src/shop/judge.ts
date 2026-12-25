@@ -1,5 +1,5 @@
 // What a result does to the counter. Rows with a tag are things going out. Anything else is an answer.
-import type { Result } from '../sql'; import { JOB, type Args, type Want } from './jobs'; import { good, type World } from './world';
+import type { Result } from '../sql'; import { JOB, type Args, type Want } from './jobs'; import { good, type World } from './world'; import { slipAnswers, isQuestion, numberIn } from './questions';
 export interface Slip { id: number; job: string; who: string; pay: number; reward?: 'tidy'; /** Comes in after this many tries, or when there's nothing else left to do. */ later?: number; args: Args }
 type Cell = string | number | boolean | null;
 const DAY = /^\d{4}-\d\d-\d\d/;
@@ -36,6 +36,8 @@ export interface Ruling { done: number[]; sent: number[]; returned: number[]; bo
 /** Whatever the query looks like, a right result is right. A result without a `tag` that answers nothing is only a look. */
 export function rule(slips: Slip[], w: World, r: Result): Ruling {
   const out: Ruling = { done: [], sent: [], returned: [], boxes: [], notes: [], asks: [], look: false }, bare: Slip[] = [];
+  // With question slip numbers in it every slip is judged on its own. Rows with a tag can be there for orders at the same time.
+  const q = slipAnswers(slips, w, r); if (q) { const tag = r.columns.find((c) => c.toLowerCase() === 'tag'), more = tag && q.rest.length ? rule(slips.filter((s) => !isQuestion(s)), w, { ...r, rows: q.rest.map((x) => ({ ...x, [tag]: numberIn(x[tag] as Cell) ?? null })) }) : { ...out, look: true }; return { ...more, done: [...q.done, ...more.done], notes: [...q.notes, ...more.notes], asks: q.asks, look: !q.asks.length && more.look }; }
   for (const s of slips) {
     const want = wantOf(s, w); if (want.type === 'boxes') continue; const a = answers(want, r); if (a === undefined) continue; out.asks.push(s.id); if (a) { out.notes.push({ slip: s.id, text: a }); continue; }
     if (want.type === 'value' && want.key !== undefined && !r.rows.some((x) => r.columns.some((c) => same(cell(x[c]), want.key!)))) bare.push(s); else out.done.push(s.id);

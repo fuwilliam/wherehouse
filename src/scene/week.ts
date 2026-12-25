@@ -1,7 +1,7 @@
 // Runs the week: loads the tables, asks the engine what a query does, and tells the room what to show.
 import { duck, openDuck } from '../duck'; import type { Result } from '../sql'; import { lint, openFluff } from '../fluff'; import { probeWith, TECH } from '../game/techniques';
 import { DAYS, automate, build, draftOf, dueOf, fit, morningOf, shopOpen, workshop, type Tool, buy, castOf, close, extras, floorOf, hintOf, left, growths, grow, rentNext, DESKS, backPrice, newWeek, newsOf, next, nextWeek, offers, openOf, payOf, play, preview, quote, readTidy, restore, slipsOf, tablesOf, textOf, tidy, tidyOffers, trackOf, truthOf, worthOf, rentOf, searchOf, LESSONS, SIZES, START, type Preview, type State } from '../shop/engine';
-import { cell, wantOf, type Slip } from '../shop/judge'; import { JOB, RAIL } from '../shop/jobs'; import { explain, knownOf, loadedOf, schemaOf, showsOf } from '../shop/names'; import { TABLES, worldSql, type Table } from '../shop/world'; import { again, nudgeOf, reviewsOf } from '../shop/words';
+import { cell, wantOf, type Slip } from '../shop/judge'; import { JOB, RAIL } from '../shop/jobs'; import { explain, knownOf, loadedOf, schemaOf, showsOf } from '../shop/names'; import { TABLES, worldSql, type Table } from '../shop/world'; import { again, nudgeOf, reviewsOf } from '../shop/words'; import { markOf } from '../shop/questions';
 import { fields, letter, offer, perk, review, sheet, type Card, type Inside } from './cards'; import * as room from './room';
 const KEY = 'wherehouse.week', $ = <E extends HTMLElement>(s: string) => document.querySelector<E>(s)!, ed = $<HTMLTextAreaElement>('textarea');
 let s: State, busy = true, mode: 'sql' | 'next' | 'load' = 'sql', turn = 0, timer = 0, term: any, helped = 0, shown = 0, told = 0;
@@ -19,7 +19,7 @@ function header() { $('.day').textContent = s.day ? `${(s.week ?? 1) > 1 ? `Week
 
 // ---- paper
 const needsBox = (x: Slip) => JOB[x.job].kind === 'Pick', payText = (x: Slip) => `${usd(payOf(s, x))}${x.reward ? ' + tidy-up' : ''}`;
-function slipCard(x: Slip): Card { const l = x.args.lines, key = `slip${x.id}`; if (!RAIL.includes(x.job) || !l) return { key, kind: 'slip', draw: letter(x.who, textOf(x), payText(x)) }; const again = x.job === 'again'; return { key, kind: 'slip', draw: fields([['customer', x.who], ['item', again ? 'null' : l.map((o) => spelled(o.typed ?? o.item)).join(' + ')], ['qty', l.map((o) => (o.unit ? o.qty / 2 : o.qty)).join(' + ')], ...extraRow(x)], again ? 'Same as last time' : x.job === 'oldest' ? 'The oldest ones' : '', payText(x)) }; }
+function slipCard(x: Slip): Card { const l = x.args.lines, key = `slip${x.id}`; if (!RAIL.includes(x.job) || !l) return { key, kind: 'slip', draw: letter(x.who, textOf(x), payText(x), markOf(s, x)) }; const again = x.job === 'again'; return { key, kind: 'slip', draw: fields([['customer', x.who], ['item', again ? 'null' : l.map((o) => spelled(o.typed ?? o.item)).join(' + ')], ['qty', l.map((o) => (o.unit ? o.qty / 2 : o.qty)).join(' + ')], ...extraRow(x)], again ? 'Same as last time' : x.job === 'oldest' ? 'The oldest ones' : '', payText(x)) }; }
 /** Spaces around a word can't be seen, so then it gets quotes. */
 const spelled = (x: string) => (x.trim() === x ? x : `'${x}'`);
 /** What's special about this order, under the name of its column in `orders`. */

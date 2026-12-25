@@ -16,7 +16,9 @@ export interface Supplier { item: string; supplier: string }
 /** Things that are put aside for someone. */
 export interface Hold { tag: number; customer: string }
 export interface Member { customer: string; since: string }
-export interface World { stock: Box[]; orders: Order[]; sales: Sale[]; shipments: Shipment[]; payments: Payment[]; scans: Scan[]; calls: Call[]; prices: Price[]; days: { day: string }[]; kits: Kit[]; suppliers: Supplier[]; returns: Return[]; members: Member[]; holds: Hold[] }
+/** One open slip that asks something. `id` is the slip's own, for the game. */
+export interface Question { id: number; slip: number; customer: string; asks: string; about: string | null; day: string | null; amount: number | null }
+export interface World { stock: Box[]; orders: Order[]; sales: Sale[]; shipments: Shipment[]; payments: Payment[]; scans: Scan[]; calls: Call[]; prices: Price[]; days: { day: string }[]; kits: Kit[]; suppliers: Supplier[]; returns: Return[]; members: Member[]; holds: Hold[]; questions: Question[] }
 export type Table = keyof World;
 /** How many things one spot on a shelf holds. It grows with the warehouse. */
 export const deep = (w: World): number => (w as World & { deep?: number }).deep ?? 1;
@@ -33,6 +35,7 @@ const TYPES: Record<Table, Record<string, string>> = {
   shipments: { receipt: 'integer', shipped: 'date' }, payments: { receipt: 'integer', amount: 'integer' }, scans: { scan: 'integer', tag: 'integer', door: 'varchar', scanned: 'timestamp' }, calls: { customer: 'varchar', item: 'varchar' },
   prices: { item: 'varchar', price: 'integer', since: 'date' }, days: { day: 'date' }, kits: { kit: 'varchar', item: 'varchar', qty: 'integer' },
   suppliers: { item: 'varchar', supplier: 'varchar' }, returns: { receipt: 'integer', qty: 'integer' }, members: { customer: 'varchar', since: 'date' }, holds: { tag: 'integer', customer: 'varchar' },
+  questions: { slip: 'integer', customer: 'varchar', asks: 'varchar', about: 'varchar', day: 'date', amount: 'integer' },
 };
 /** Columns that are only there from the day of their surprise on. */
 const LATER: Record<string, string> = { 'stock.broken': 'broken', 'orders.status': 'cancelled', 'orders.sticker': 'sticker', 'orders.unit': 'pair', 'orders.sent': 'changed' };
