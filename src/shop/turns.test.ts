@@ -22,3 +22,10 @@ it('the last query is kept per machine, and nothing is offered twice', async () 
   const own = { ...t, machines: ['select 1', ''], before: ['select 2', ''] }; expect(choicesOf(own, 0, 'select 3').map((c) => [c.key, c.sql])).toEqual([['in', 'select 1'], ['last', sql], ['before', 'select 2'], ['mine', 'select 3']]); expect(choicesOf(own, 1)).toEqual([]);
 });
 it('a save from before this has nothing to add up, and still loads', () => { const { start: _, ...today } = begun(newWeek('w')).today, old = restore({ ...newWeek('w'), used: 1, today })!; expect(begun(old)).toBe(old); expect(spentOf(old)).toBeUndefined(); expect(toFix(old)).toBeUndefined(); });
+it('a wrong answer from the first machine is named and paid for too', async () => {
+  const s = both('t3', none, 'x'), q = openOf(s).filter(isFor(1)).find((x) => ['Count', 'Bill'].includes(JOB[x.job].kind) && x.args.item)!, t = await turn({ ...s, machines: [`select '${q.args.item}' as item, -7 as answer`, ''] }, 0), [a] = t.today.turns!; expect(a.wrong).toContain(q.who); expect(a.fine).toBe(s.money - t.money); expect(said(a).join(' ')).toMatch(/Wrong answer for .* That cost \$\d+/); expect(toFix(t)?.machine).toBe(0);
+});
+it('a trial gives the number of answers, and what was right only once that is no secret', async () => {
+  const s = both('t3', none, 'x'), m = morningOf(s), n = openOf(s).filter(isFor(1)).length, bad = 'select slip, -7 as answer from questions', p = await does(m, bad, true); expect(trialText(s, bad, p, 1)).toBe(`It has an answer for ${n} of this morning's ${n} question${n > 1 ? 's' : ''}. A wrong answer costs half of what the slip pays.`);
+  const over = trialText(close(s), bad, p, 1), t = await turn({ ...s, machines: [none, bad] }, 1); expect(over).toContain(`This morning it would have answered 0 of ${n} question${n > 1 ? 's' : ''}, got ${n} wrong and lost $${t.today.turns![0].fine}.`);
+});

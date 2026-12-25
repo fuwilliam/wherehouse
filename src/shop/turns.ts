@@ -17,7 +17,7 @@ export const isFor = (n: number) => (x: Slip) => (n ? isQuestion(x) : RAIL.inclu
 export const begun = (s: State): State => (!s.day || s.today.start !== undefined || s.used || s.today.ran || s.today.asked || s.today.earned || s.today.tidied ? s : { ...s, today: { ...s.today, start: s.money } });
 /** Adds what machine `n` just did. `before` is the day as it was, `why` is set if the query didn't run. */
 export function noted(before: State, after: State, n: number, p?: Preview, why?: string): State {
-  const due = openOf(before).filter(isFor(n)), did = due.filter((x) => after.done.includes(x.id)), who = (xs: Slip[]) => xs.map((x) => x.who), wrong = p ? due.filter((x) => p.asks.includes(x.id) && !after.done.includes(x.id)) : [];
+  const due = openOf(before).filter(isFor(n)), did = due.filter((x) => after.done.includes(x.id)), who = (xs: Slip[]) => xs.map((x) => x.who), wrong = p ? openOf(before).filter((x) => p.asks.includes(x.id) && !after.done.includes(x.id)) : [];
   const odd = n ? p?.ruling.notes.find((x) => !p.asks.includes(x.slip)) : undefined, fine = p ? -(after.bill?.wrong ?? 0) : 0;
   const t: Turn = { machine: n, due: due.length, did: did.length, more: after.done.length - before.done.length - did.length, missed: who(due.filter((x) => !did.includes(x) && !wrong.includes(x))), wrong: who(wrong), ...(fine ? { fine } : {}), ...(odd ? { unsure: `${before.slips.find((x) => x.id === odd.slip)!.who}: ${odd.text}.` } : {}), back: p?.extra.length ?? 0, made: after.money - before.money, ...(why ? { stopped: why } : {}) };
   return { ...after, today: { ...after.today, turns: [...(after.today.turns ?? []), t] } };
