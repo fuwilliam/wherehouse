@@ -2,7 +2,7 @@
 // comes from DuckDB's own plan: a filter that reached the table, on a bare column, can rule a shelf out by its smallest and
 // largest value. Those labels only exist once a table has been tidied: a messy one is searched from end to end.
 // Whatever this can't read rules nothing out.
-import type { PlanNode, Row } from '../sql'; import { columnsOf, deep, either, type Box, type Table, type World } from './world';
+import type { PlanNode, Row } from '../sql'; import { columnsNow, columnsOf, deep, either, type Box, type Table, type World } from './world';
 /** Rows per shelf. Tables that aren't here lie on the counter and cost nothing to read. */
 export const PER: Partial<Record<Table, number>> = { stock: 6, sales: 12, shipments: 12, payments: 12, scans: 16, calls: 12, prices: 6 };
 /** Things and their scans get more as the warehouse grows, so their shelves get deeper too. */
@@ -80,10 +80,10 @@ export function search(plan: PlanNode, sql: string, w: World, layouts: Layouts, 
 
 // ---- tidying
 export interface Tidy { table: Table; how: 'cluster' | 'partition'; by: string[] }
-/** `alter table stock cluster by (item)`. Undefined if it's something else, a few words if it's nearly that. */
-export function readTidy(sql: string): Tidy | string | undefined {
+/** `alter table stock cluster by (item)`. Undefined if it's something else, a few words if it's nearly that. `met`: the surprises so far, because some bring a column. */
+export function readTidy(sql: string, met: string[] = []): Tidy | string | undefined {
   const s = sql.replace(/--[^\n]*/g, ' ').trim().replace(/;\s*$/, '').replace(/\s+/g, ' '); if (!/^alter\b/i.test(s)) return; const m = /^alter table (\w+) (cluster|partition) by \(? ?([\w ,]+?) ?\)?$/i.exec(s); if (!m) return 'Try alter table stock cluster by (item)';
-  const table = m[1].toLowerCase() as Table, by = m[3].toLowerCase().split(/ ?, ?/); if (!columnsOf(table).length) return `No table called ${m[1]}. Try stock.`; if (!PER[table]) return `There's nothing to tidy in ${table}. Try stock.`; if (by.includes('shelf')) return 'Pick something other than shelf.'; const no = by.find((c) => !columnsOf(table).includes(c)); return no ? `No column called ${no} in ${table}. Try ${either(columnsOf(table).filter((c) => c !== 'shelf'))}.` : { table, how: m[2].toLowerCase() as Tidy['how'], by };
+  const table = m[1].toLowerCase() as Table, by = m[3].toLowerCase().split(/ ?, ?/); if (!columnsOf(table).length) return `No table called ${m[1]}. Try stock.`; if (!PER[table]) return `There's nothing to tidy in ${table}. Try stock.`; if (by.includes('shelf')) return 'Pick something other than shelf.'; const there = columnsNow(table, met), no = by.find((c) => !there.includes(c)); return no ? `No column called ${no} in ${table}. Try ${either(there.filter((c) => c !== 'shelf'))}.` : { table, how: m[2].toLowerCase() as Tidy['how'], by };
 }
 export interface Move { row: number; from: number; to: number }
 export interface TidyPlan { moves: Move[]; shelves: number; touched: number; cost: number; layout: Layout; to: number[][] }

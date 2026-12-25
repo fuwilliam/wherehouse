@@ -87,7 +87,7 @@ async function ask(sql: string, m = s, auto = false) { const r = await duck.quer
 ed.addEventListener('input', () => { clearTimeout(timer); const me = ++turn; if (mode === 'next') return; timer = self.setTimeout(async () => {
   if (mode === 'load') { if (busy) return; const text = await trial(ed.value).catch(() => ''); if (me === turn && !busy && mode === 'load') { say(text); term.ready(1); } return; }
   if (busy) return; const sql = ed.value, calm = () => { room.pick([], []); term.ready(0); }; if (!sql.trim()) { calm(); say(''); return; }
-  const t = readTidy(sql); if (t) { calm(); if (typeof t === 'string') return say(''); const q = quote(s, t); if (typeof q === 'string') return say(q); say(q.moves.length ? (q.cost ? `Moves ${s2(q.moves.length, 'thing')}. Costs ${usd(q.cost)}.${t.table === 'stock' && q.shelves > shelvesNow() ? ` Uses ${q.shelves} shelves, not ${shelvesNow()}, so searching everything costs more.` : ''}` : 'Free.') : 'Already tidy.'); term.ready(q.moves.length); return; }
+  const t = readTidy(sql, s.met); if (t) { calm(); if (typeof t === 'string') return say(''); const q = quote(s, t); if (typeof q === 'string') return say(q); say(q.moves.length ? (q.cost ? `Moves ${s2(q.moves.length, 'thing')}. Costs ${usd(q.cost)}.${t.table === 'stock' && q.shelves > shelvesNow() ? ` Uses ${q.shelves} shelves, not ${shelvesNow()}, so searching everything costs more.` : ''}` : 'Free.') : 'Already tidy.'); term.ready(q.moves.length); return; }
   try { const { r, p } = await ask(sql); if (me !== turn || busy) return; const ships = p.boxes.filter((b) => b.ships).length || guess(p); if (guess(p)) show(p.ruling.sent, []); else show(p.boxes.flatMap((b) => b.tags), p.extra.filter((x) => !p.boxes.some((b) => b.tags.includes(x)))); if (/\borders\b/i.test(sql) && p.look) room.swayAll('slip'); say(describe(p, sql, r)); term.ready(ships || p.asks.length || p.look); } catch { if (me === turn && !busy) { calm(); say(''); } }
 }, 170); });
 ed.addEventListener('keydown', (e) => { room.wakeSound(); if (e.key !== 'Enter') return; if (mode === 'next' || e.metaKey || e.ctrlKey) { e.preventDefault(); if (e.metaKey || e.ctrlKey) term.learn(); void run(); } });
@@ -109,7 +109,7 @@ async function deliver(p: Preview, settle: () => Promise<void>) {
 /** The papers, boxes and shelves as they are now. */
 const settled = () => Promise.all([room.setBoxes(openOf(s).filter(needsBox).map((x) => ({ id: x.id, who: x.who }))), room.setRail(rail()), room.place(shelf(), shelvesNow(), 'tidy')]);
 async function run() {
-  if (busy) return; clearTimeout(timer); turn++; term.press('RUN'); setTimeout(() => term.release('RUN'), 160); if (mode === 'next') return void advance(); if (mode === 'load') return void fill(); if (inShop) { leaveShop(); void room.setRail(rail()); } const sql = ed.value; if (!sql.trim()) return; const t = readTidy(sql); room.pick([], []); term.ready(0); if (t) return doTidy(t);
+  if (busy) return; clearTimeout(timer); turn++; term.press('RUN'); setTimeout(() => term.release('RUN'), 160); if (mode === 'next') return void advance(); if (mode === 'load') return void fill(); if (inShop) { leaveShop(); void room.setRail(rail()); } const sql = ed.value; if (!sql.trim()) return; const t = readTidy(sql, s.met); room.pick([], []); term.ready(0); if (t) return doTidy(t);
   busy = true; let r: Result, p: Preview; try { ({ r, p } = await ask(sql)); } catch (e) { busy = false; broken(sql, e as Error); return; }
   const before = s, after = play(s, sql, p), nothing = !s.day && !p.ruling.done.length; term.show(null); say(p.found.searched.length ? `Searching ${s2(p.found.searched.length, 'shelf').replace('shelfs', 'shelves')}` : '');
   // Which techniques did real work, and is it clean? Asked while the boxes fly, with today's tables still there.
@@ -154,11 +154,11 @@ async function builds(id: Tool['id']) {
 async function openMachine() { if (busy || mode === 'load') return; busy = true; typed = ed.value; mode = 'load'; ed.readOnly = false; await load(morningOf(s)); busy = false; term.show(null); ed.value = draftOf(s); ed.setSelectionRange(ed.value.length, ed.value.length); ed.dispatchEvent(new Event('input')); ed.focus({ preventScroll: true }); }
 /** How this query would have done this morning. */
 async function trial(sql: string): Promise<string> {
-  if (!sql.trim()) return 'Write a query for the machine. RUN with nothing here switches it off.'; if (readTidy(sql)) return 'The machine only runs queries.'; const m = morningOf(s), { p } = await ask(sql, m, true), all = openOf(m).filter((x) => RAIL.includes(x.job)), n = all.filter((x) => p.ruling.done.includes(x.id)).length, back = p.extra.length, made = p.bill.total;
+  if (!sql.trim()) return 'Write a query for the machine. RUN with nothing here switches it off.'; if (readTidy(sql, s.met)) return 'The machine only runs queries.'; const m = morningOf(s), { p } = await ask(sql, m, true), all = openOf(m).filter((x) => RAIL.includes(x.job)), n = all.filter((x) => p.ruling.done.includes(x.id)).length, back = p.extra.length, made = p.bill.total;
   return `This morning it would have filled ${n} of ${s2(all.length, 'order')}${back ? `, put ${s2(back, 'thing')} back` : ''} and ${made < 0 ? 'lost' : 'made'} ${usd(Math.abs(made))}. RUN to load it.`;
 }
 async function fill() {
-  if (busy) return; busy = true; const sql = ed.value; if (sql.trim()) { if (readTidy(sql)) { busy = false; return say('The machine only runs queries.', true); } try { await ask(sql, morningOf(s), true); } catch (e) { busy = false; return broken(sql, e as Error); } }
+  if (busy) return; busy = true; const sql = ed.value; if (sql.trim()) { if (readTidy(sql, s.met)) { busy = false; return say('The machine only runs queries.', true); } try { await ask(sql, morningOf(s), true); } catch (e) { busy = false; return broken(sql, e as Error); } }
   s = fit(s, sql); save(); mode = s.phase === 'work' ? 'sql' : 'next'; ed.readOnly = mode === 'next'; ed.value = typed; ed.dispatchEvent(new Event('input')); clearTimeout(timer); room.sound('stamp', 0.6); await load(); idle(); await tools(); term.ready(0); say(sql.trim() ? 'Loaded. It runs every morning from tomorrow.' : 'The machine is off.'); busy = false;
 }
 

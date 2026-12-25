@@ -90,8 +90,8 @@ function morning(s: State): State {
     if (odd.ids.length > 1 && t && t % 400 === 0) odd = { ...odd, ids: odd.ids.slice(0, -1) }; /* too much at once for this day */
     const r = makeRng(`${s.seed}:day:${n}:${t}`), kept = t < 300 ? s.stock : mix(r, s.stock).slice(5 * k0).sort((a, b) => a.shelf - b.shelf), /* hardly anything sold: a few old things make room */ fresh = delivery(r, c, today, kept, STOCK[n] * k0, s.nextBox, [0, 3, 3, 4, 4, 5][n] + Number(extra.includes('order')), twists.includes('again') ? JOB.again.make(r, bare(p, c, today), c, []).lines![0].item : undefined, k0), stock = crewed(s, putAway(kept, mix(r, fresh), s.layouts.stock, k0), k0), w = { stock, orders: [], holds: [], kits: c.kits, suppliers: c.suppliers, scans: scansOf(baseOf(s), stock, makeRng), questions: [], ...paperOn(p, today), deep: k0 } as World, slips: Slip[] = [], names = mix(r, c.customers), /* with a machine there's time for more questions, unless there aren't enough fair ones today */ more = !!s.machines?.length && t < 300; let ok = true;
     // Everyone on the rail is someone else and wants something else, so a name is enough to tell the boxes apart.
-    const rail: Args[] = [], busy = new Set<string>(), slipNo = () => n * 10 + 41 + rail.length;
-    for (const id of kinds) { const all = Math.max(1, jobs.filter((j) => j === id).length), j = JOB[id], onRail = RAIL.includes(id), k = all + (more && !onRail && j.kind !== 'Pick' && j.most > all ? 1 : 0); const qs = onRail ? [] : ask(r, id, k, w, c);
+    let room = spare(s, odd.ids, kinds, jobs); const rail: Args[] = [], busy = new Set<string>(), slipNo = () => n * 10 + 41 + rail.length;
+    for (const id of kinds) { const all = Math.max(1, jobs.filter((j) => j === id).length), j = JOB[id], onRail = RAIL.includes(id), k = all + (more && room > 0 && !extra.includes(id) && !onRail && j.kind !== 'Pick' && j.most > all ? 1 : 0); room -= k - all; const qs = onRail ? [] : ask(r, id, k, w, c);
       if (onRail) for (let i = 0; i < k; i++) { let a: Args | undefined; for (let u = 0; u < 30 && !a; u++) { const x = j.make(r, w, c, rail); if (j.fair(w, x) && stock.filter((b) => b.item === x.lines![0].item).length > x.lines![0].qty && !rail.some((y) => y.lines!.some((l) => l.item === x.lines![0].item)) && !(x.customer && busy.has(x.customer))) a = x; } if (!a) break; a.slip = slipNo(); rail.push(a); qs.push(a); }
       if (qs.length < k) { ok = false; break; }
       for (const args of qs) { const free = [...names, ...c.newcomers].filter((x) => !busy.has(x)), who = args.customer && onRail ? args.customer : onRail ? pick(r, free) : names[slips.length % names.length]; if (onRail) busy.add(who); slips.push({ id: slips.length + 1, job: id, who, pay: Math.round((PAY[j.level] * up * (0.9 + r() * 0.2)) / 5) * 5, args }); } }
@@ -116,6 +116,8 @@ function morning(s: State): State {
   }
   throw new Error(`No fair day ${n} for ${s.seed}`);
 }
+/** How many more questions fit on the rail next to today's papers, once the orders are packed. */
+const spare = (s: State, odd: string[], kinds: string[], jobs: string[]) => ((s.week ?? 1) < 2 ? 9 : 8 - jobs.filter((j) => !RAIL.includes(j)).length - new Set(kinds.flatMap((j) => JOB[j].tables).filter((t) => t !== 'stock' && t !== 'orders')).size - (answering(s) ? 1 : 0) - odd.filter((x) => x === 'holds' || x === 'cancelled').length);
 /** Slips that have to be there for today's surprises: enough plain orders, and a question about sales if something new is wrong with them. */
 function extraFor(s: State, odd: ReturnType<typeof plannedOn>, jobs: string[], plan: Plan[]): string[] {
   const marks = odd.ids.filter((x) => MARKS.includes(x)).length, plain = jobs.filter((j) => j === 'order').length, id = odd.fresh && IN_SALES.includes(odd.fresh) ? odd.fresh : undefined, q = id && !jobs.some((j) => surely(id, j)) ? questionFor(makeRng(`${s.seed}:question:${s.day}`), id, plan.flat().map(([j]) => j)) : undefined;
@@ -233,7 +235,9 @@ export function hintOf(s: State): { table: Table; text: string; sql: string } | 
 /** Closes early, or because the day is over. */
 export const close = (s: State): State => (s.phase !== 'work' ? s : { ...s, phase: 'closed', today: { ...s.today, missed: openOf(s).length, lost: openOf(s).reduce((a, x) => a + payOf(s, x), 0) } });
 /** Which shelves a query would search, and what that costs. The same before running and after. */
-export const look = (s: State, sql: string, plan: PlanNode): Search => search(plan, sql, tablesOf(s), s.layouts, searchOf(s));
+export const look = (s: State, sql: string, plan: PlanNode): Search => search(plan, sql, tablesOf(s), filed(s), searchOf(s));
+/** Sales written down twice or made up have moved the rows. They stay on the shelves the real ones were filed on. */
+function filed(s: State): Layouts { const l = s.layouts.sales; if (!l?.order || !s.trouble?.ids.some((x) => IN_SALES.includes(x))) return s.layouts; const real = truthOf(s).sales, at = new Map<number, number[]>(); tablesOf(s).sales.forEach((x, i) => at.set(x.receipt, [...(at.get(x.receipt) ?? []), i])); return { ...s.layouts, sales: { ...l, order: l.order.flatMap((i) => at.get(real[i]?.receipt) ?? []) } }; }
 /** The shelves of today's tables. */
 export const floorOf = (s: State): Shelf[] => shelvesOf(truthOf(s), s.layouts, shownOf(s).filter((t) => PER[t]));
 /** What tidying would move and cost, or why it can't be done. */
