@@ -59,7 +59,7 @@ export function trialOf(s: State, sql: string, p: Preview): Trial {
 export const HAND = ['door', 'from', 'except', 'combo', 'newest'], HANDPAY = 1.5;
 const byHand = (job: string) => JOB[job].kind === 'Pick' && !RAIL.includes(job);
 /** Adds work for the player to the kinds of slips of a day, from tables that are out anyway: two on Monday and Tuesday, one later in the week, when late orders come in too. */
-export function handJobs(s: State, jobs: string[]): string[] { if (!answering(s)) return jobs; const out = new Set(['stock', 'orders', ...jobs.flatMap((j) => JOB[j].tables)]), more = mix(makeRng(`${s.seed}:hand:${s.day}`), HAND.filter((j) => !jobs.includes(j) && JOB[j].tables.every((t) => out.has(t)))); return [...jobs, ...more.slice(0, Math.max(0, (s.day < 3 ? 2 : 1) - jobs.filter(byHand).length))]; }
+export function handJobs(s: State, jobs: string[]): string[] { if (!answering(s)) return jobs; const out = new Set(['stock', 'orders', ...jobs.flatMap((j) => JOB[j].tables)]), more = mix(makeRng(`${s.seed}:hand:${s.day}`), HAND.filter((j) => !jobs.includes(j) && /* in a deep warehouse something always has that sticker and was at that door */ !(j === 'door' && jobs.includes('color')) && JOB[j].tables.every((t) => out.has(t)))); return [...jobs, ...more.slice(0, Math.max(0, (s.day < 3 ? 2 : 1) - jobs.filter(byHand).length))]; }
 /** Those slips pay money, and more of it. */
 export function handPay(s: State, slips: Slip[], prize?: number): void { if (answering(s)) for (const x of slips) if (HAND.includes(x.job)) { x.pay = Math.round(((x.reward ? x.pay / (prize ?? 1) : x.pay) * HANDPAY) / 5) * 5; delete x.reward; } }
 
