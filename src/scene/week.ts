@@ -9,7 +9,9 @@ let s: State, busy = true, mode: 'sql' | 'next' | 'load' = 'sql', turn = 0, time
 const read = () => { try { return JSON.parse(localStorage.getItem(KEY) ?? '{}') as { week?: unknown; best?: number; played?: boolean; text?: { at: string; sql: string } }; } catch { return {}; } }, write = (x: object) => { try { localStorage.setItem(KEY, JSON.stringify({ ...read(), ...x })); } catch { /* private window: play without saving */ } };
 /** The game that's waiting while someone looks at practice again. It's already saved, and practice never is. */
 let away: { s: State; text: string } | undefined, /** Typed before a reload or before practice, put back once the day is open. */ waiting = '', /** The machine is typing. */ typing = false;
-const save = () => { if (!away) write({ week: s }); }, seed = () => crypto.randomUUID().slice(0, 8), usd = (n: number) => `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString('en')}`, plus = (n: number) => `${n < 0 ? '-' : n ? '+' : ''}$${Math.abs(n).toLocaleString('en')}`, s2 = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+/** Another tab went on with the game. This one doesn't save anymore, and loads the newest game as soon as it's used. */
+let stale = false; addEventListener('storage', (e) => { const at = (x: string | null) => { try { return JSON.stringify(JSON.parse(x ?? '{}').week); } catch { return ''; } }; if (e.key === KEY && at(e.newValue) !== at(e.oldValue)) stale = true; }); for (const t of ['focus', 'pointerdown', 'keydown']) addEventListener(t, () => { if (stale) location.reload(); }, true);
+const save = () => { if (!away && !stale) write({ week: s }); }, seed = () => crypto.randomUUID().slice(0, 8), usd = (n: number) => `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString('en')}`, plus = (n: number) => `${n < 0 ? '-' : n ? '+' : ''}$${Math.abs(n).toLocaleString('en')}`, s2 = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const say = (text: string, bad = false) => { term.say(text, bad); $('.sr').textContent = text; };
 
 // ---- what's on the screen
@@ -224,7 +226,7 @@ function learn() { if (busy) return; unsure(); const text = textNow(); leaveShop
 function comeBack() { if (!away) return; leaveShop(); ({ s, text: waiting } = away); away = undefined; evening = false; shown = s.money; void money(s.money, true); return resume('open'); }
 /** What the player typed and hasn't run. */
 const textNow = () => (away ? away.text : waiting || (typing || !s?.day || s.phase !== 'work' ? '' : mode === 'load' ? typed : ed.value)), dayKey = (x: State) => `${x.seed} ${x.day}`;
-addEventListener('pagehide', () => { if (s) write({ text: { at: dayKey(away?.s ?? s), sql: textNow() } }); });
+addEventListener('pagehide', () => { if (s && !stale) write({ text: { at: dayKey(away?.s ?? s), sql: textNow() } }); });
 /** Losing a game takes a click in the middle of the screen, far from the button that asks. Typing, or a click anywhere else, means no. */
 let asked = 0; const unsure = () => { $('.sure').hidden = true; };
 function sure(e: MouseEvent) { if (busy) return; const x = away?.s ?? s; if (!x.day || (x.day < 2 && !x.used && x.phase === 'work' && (x.week ?? 1) < 2)) return start(); $('#sure').textContent = `Start over from week 1? This warehouse is in week ${x.week ?? 1} with ${usd(x.money)}. It will be gone, with everything you bought.`; $('.sure').hidden = false; asked = performance.now(); if (!e.detail) setTimeout(() => $('.keep').focus()); }
