@@ -24,7 +24,8 @@ export const review = (who: string, stars: number, text: string) => (g: G) => { 
 /** The label under a crate: how many are in it, and how many of them the query takes. */
 export const LW = 424; /** What the things in a crate have on them, as far as today's slips ask for it. */
 export interface Inside { dates?: string; twice?: number; broken?: number; held?: number }
-const marksOf = (x: Inside) => [x.twice && `${x.twice} twice`, x.broken && `${x.broken} broken`, x.held && `${x.held} on hold`].filter(Boolean).join(' ');
+/** All three don't fit in a size you can read, so then broken and on hold are counted together. */
+const marksOf = (x: Inside) => [x.twice && `${x.twice} twice`, ...(x.twice && x.broken && x.held ? [`${x.broken + x.held} can't go`] : [x.broken && `${x.broken} broken`, x.held && `${x.held} on hold`])].filter(Boolean).join(' ');
 /** Dates and marks don't fit on one line, so a label with both is taller. */
 export const tall = (x?: Inside) => !!x?.dates && !!marksOf(x);
 const inside = (g: G, x: Inside) => {
@@ -35,4 +36,4 @@ export const crateTag = (item: string, n: number, take = 0, info?: Inside) => (g
 /** The label under a thing: its item and tag, and the other columns that are needed today. */
 export const tag = (item: string, no: number, twice: boolean, date: string | undefined, off?: string) => (g: G, h: number) => {
   g.fillStyle = '#d9cdb4'; g.fillRect(0, 0, LW, h);
-  let room = LW - 28; if (off) { font(g, 44, 700, MONO); g.fillStyle = '#b3261a'; g.textAlign = 'right'; g.fillText(off, LW - 14, 48); g.textAlign = 'left'; room -= g.measureText(off).width + 14; } g.fillStyle = INK; fit(g, item, 60, room, 700, MONO); g.fillText(item, 14, 52); const small = date ? (twice ? 34 : 38) : 44; font(g, small, 700, MONO); g.fillStyle = DIM; g.fillText(`tag ${no}`, 14, 102); if (twice) { const w = g.measureText(`tag ${no} `).width; g.fillStyle = '#b3261a'; g.fillText('x2', 14 + w, 102); } if (date) { g.textAlign = 'right'; g.fillStyle = DIM; g.fillText(date, LW - 14, 102); g.textAlign = 'left'; } };
+  let room = LW - 28; /* next to a date there's no space for it */ if (twice && date) { off = off ? `${off} x2` : 'x2'; twice = false; } if (off) { font(g, 44, 700, MONO); g.fillStyle = '#b3261a'; g.textAlign = 'right'; g.fillText(off, LW - 14, 48); g.textAlign = 'left'; room -= g.measureText(off).width + 14; } g.fillStyle = INK; fit(g, item, 60, room, 700, MONO); g.fillText(item, 14, 52); const small = date ? 38 : 44; font(g, small, 700, MONO); g.fillStyle = DIM; g.fillText(`tag ${no}`, 14, 102); if (twice) { const w = g.measureText(`tag ${no} `).width; g.fillStyle = '#b3261a'; g.fillText('x2', 14 + w, 102); } if (date) { g.textAlign = 'right'; g.fillStyle = DIM; g.fillText(date, LW - 14, 102); g.textAlign = 'left'; } };

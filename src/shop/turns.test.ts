@@ -1,0 +1,31 @@
+import { beforeAll, expect, it } from 'vitest'; import { nodeDuck } from '../duck.node'; import type { Duck } from '../sql'; import { EVERY, JOB, everyFor } from './jobs'; import { ALL } from './bots'; import { worldSql } from './world';
+import { automate, build, close, dueOf, fit, morningOf, newWeek, next, nextWeek, openOf, play, preview, restore, tablesOf, type State } from './engine'; import { begun, choicesOf, failed, isFor, leftFor, noted, remember, said, spentOf, swap, toFix, trialText } from './turns';
+let db: Duck; beforeAll(async () => { db = await nodeDuck(); });
+const does = async (s: State, sql: string, auto = false) => { await db.exec(worldSql(tablesOf(s), ALL)); return preview(s, sql, await db.plan(sql), await db.query(sql), auto); }, SEEDS = Array.from({ length: 12 }, (_, i) => `t${i}`), none = 'select tag from stock where false';
+/** The first morning of week 2 with both machines, and at least one question. */
+const both = (seed: string, a: string, b: string): State => { let s = nextWeek({ ...fit(build({ ...close(newWeek(seed)), money: 5000 }, 'machine'), a), phase: 'won' }); s = fit(build({ ...close(s), money: 5000 }, 'answers'), b, 1); do s = next(close(s)); while (!openOf(s).some(isFor(1))); return begun(s); };
+const turn = async (s: State, n: number) => { const sql = dueOf(s, n)!, p = await does(s, sql, true); return noted(s, automate(s, p, n), n, p); };
+it('a morning with both machines is written down, and the day adds up', async () => {
+  for (const seed of SEEDS) { let s = both(seed, EVERY, 'x'); const q = openOf(s).find(isFor(1))!; s = { ...s, machines: [everyFor(s.met), JOB[q.job].basic(q.args)] }; const from = s.money; s = await turn(s, 0); s = await turn(s, 1); expect(s.today.turns).toHaveLength(2); const [a, b] = s.today.turns!; expect(a).toMatchObject({ missed: [], wrong: [], back: 0 }); expect(a.did).toBe(a.due); expect(failed(a)).toBe(false); expect(b.did).toBeGreaterThan(0); expect(a.made + b.made).toBe(s.money - from); expect(s.today.auto).toBe(a.made + b.made);
+    expect([dueOf(s), dueOf(s, 1)]).toEqual([undefined, undefined]); expect(spentOf(s)).toBe(0); expect(restore(JSON.parse(JSON.stringify(s)))!.today.turns).toEqual(s.today.turns); const n = build({ ...s, day: 2 }, 'crew'); if (n.money < s.money) expect(spentOf(n)).toBe(s.money - n.money); expect(next(close(s)).today.turns).toBeUndefined(); }
+}, 60000);
+it('a machine that missed orders wants a new query, and loading one earns nothing', async () => {
+  const s = both('t1', none, 'x'), t = await turn(s, 0); expect(toFix(t)).toMatchObject({ machine: 0, did: 0 }); expect(said(t.today.turns![0])[1]).toMatch(/^It missed /); expect(leftFor(t, 0).length).toBe(t.today.turns![0].due); const f = swap(t, EVERY, 0); expect(f.money).toBe(t.money); expect(toFix(f)).toBeUndefined(); expect(dueOf(f)).toBeUndefined(); expect(f.before).toEqual([none, '']); expect(toFix(swap(t, ` ${none}\n`, 0))).toBeTruthy(); expect(toFix(swap(t, '', 0))).toBeUndefined();
+  const stopped = noted(s, automate(s, undefined, 1), 1, undefined, 'No table called x.'); expect(said(stopped.today.turns![0])).toEqual(['The answer machine stopped. No table called x.']); expect(toFix(stopped)?.machine).toBe(1);
+});
+it('a wrong answer is only told once the machine ran, never when it is tried', async () => {
+  const s = both('t3', none, 'x'), q = openOf(s).filter(isFor(1)).find((x) => ['Count', 'Bill'].includes(JOB[x.job].kind) && x.args.item); if (!q) throw new Error('pick another seed'); const right = JOB[q.job].basic(q.args), bad = `select '${q.args.item}' as item, -7 as answer`, m = morningOf(s), tried = async (sql: string) => trialText(s, sql, await does(m, sql, true), 1), good = `select '${q.args.item}' as item, (${right}) as answer`; expect(await tried(good)).toBe(await tried(bad)); expect(await tried(bad)).toMatch(/costs half/);
+  const t = await turn({ ...s, machines: [none, bad] }, 1); expect(t.today.turns![0].wrong).toContain(q.who); expect(failed(t.today.turns![0])).toBe(true); expect(t.today.turns![0].fine).toBe(-t.bill!.wrong!); expect(said(t.today.turns![0])[1]).toMatch(/That cost \$\d+/);
+});
+it('the last query is kept per machine, and nothing is offered twice', async () => {
+  const s = newWeek('t4'), rail = openOf(s).filter(isFor(0)), sql = JOB.order.clever(rail.map((x) => x.args), tablesOf(s)), p = await does(s, sql), t = remember(play(s, sql, p), sql, p.ruling.done); expect(t.own).toEqual([sql, '']); expect(choicesOf(t, 0).map((c) => c.key)).toEqual(['in']); expect(remember(t, 'select 1', [])).toBe(t);
+  const own = { ...t, machines: ['select 1', ''], before: ['select 2', ''] }; expect(choicesOf(own, 0, 'select 3').map((c) => [c.key, c.sql])).toEqual([['in', 'select 1'], ['last', sql], ['before', 'select 2'], ['mine', 'select 3']]); expect(choicesOf(own, 1)).toEqual([]);
+});
+it('a save from before this has nothing to add up, and still loads', () => { const { start: _, ...today } = begun(newWeek('w')).today, old = restore({ ...newWeek('w'), used: 1, today })!; expect(begun(old)).toBe(old); expect(spentOf(old)).toBeUndefined(); expect(toFix(old)).toBeUndefined(); });
+it('a wrong answer from the first machine is named and paid for too', async () => {
+  const s = both('t3', none, 'x'), q = openOf(s).filter(isFor(1)).find((x) => ['Count', 'Bill'].includes(JOB[x.job].kind) && x.args.item)!, t = await turn({ ...s, machines: [`select '${q.args.item}' as item, -7 as answer`, ''] }, 0), [a] = t.today.turns!; expect(a.wrong).toContain(q.who); expect(a.fine).toBe(s.money - t.money); expect(said(a).join(' ')).toMatch(/Wrong answer for .* That cost \$\d+/); expect(toFix(t)?.machine).toBe(0);
+});
+it('a trial gives the number of answers, and what was right only once that is no secret', async () => {
+  const s = both('t3', none, 'x'), m = morningOf(s), n = openOf(s).filter(isFor(1)).length, bad = 'select slip, -7 as answer from questions', p = await does(m, bad, true); expect(trialText(s, bad, p, 1)).toBe(`It has an answer for ${n} of this morning's ${n} question${n > 1 ? 's' : ''}. A wrong answer costs half of what the slip pays.`);
+  const over = trialText(close(s), bad, p, 1), t = await turn({ ...s, machines: [none, bad] }, 1); expect(over).toContain(`This morning it would have answered 0 of ${n} question${n > 1 ? 's' : ''}, got ${n} wrong and lost $${t.today.turns![0].fine}.`);
+});
