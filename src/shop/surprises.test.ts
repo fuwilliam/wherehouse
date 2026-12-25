@@ -1,5 +1,5 @@
 import { beforeAll, expect, it } from 'vitest'; import { nodeDuck } from '../duck.node'; import type { Duck } from '../sql'; import { ALL, BOTS, byJob, week } from './bots'; import { JOB, RAIL, everyFor } from './jobs'; import { explain, knownOf, loadedOf, schemaOf, showsOf } from './names'; import { TABLES, columnsNow, oddIn, worldSql, type World } from './world';
-import { DESKS, automate, close, newWeek, newsOf, next, nextWeek, preview, restore, slipsOf, tablesOf, tidy, truthOf, type State } from './engine'; import { IN_ORDERS, IN_SALES, orderOf, plannedOn, surprisesOf } from './surprises'; import { ANSWERS, HAND, answerFor, cleanFor, isQuestion } from './questions';
+import { DESKS, automate, close, grow, growths, newWeek, newsOf, next, nextWeek, preview, restore, slipsOf, tablesOf, tidy, truthOf, type State } from './engine'; import { IN_ORDERS, IN_SALES, orderOf, plannedOn, surprisesOf } from './surprises'; import { ANSWERS, HAND, answerFor, cleanFor, isQuestion } from './questions';
 let db: Duck; beforeAll(async () => { db = await nodeDuck(); });
 const does = async (s: State, sql: string) => { await new Promise((ok) => setTimeout(ok)); return preview(s, sql, await db.plan(sql), await db.query(sql)); }, rail = (s: State) => slipsOf(s).filter((x) => RAIL.includes(x.job));
 const won = (s: State, size = 0, desks = 0): State => nextWeek({ ...s, phase: 'won', money: 9999, size, desks: DESKS.slice(0, desks).map((d) => d.id) });
@@ -68,6 +68,10 @@ it('error texts know the new columns, once they are there', async () => {
   let s: State = newWeek('e'); for (let w = 2; w <= 8; w++) { s = won(s); for (let d = 1; d <= 4; d++) s = next(close(s)); } expect(s.met).toHaveLength(IN_ORDERS.length + IN_SALES.length); await open(s); expect(columnsNow('orders', s.met)).toHaveLength(9); const says = async (m: State, sql: string) => { await open(m); try { await db.query(sql); return 'ran'; } catch (e) { return explain(m, sql, (e as Error).message); } };
   expect(await says(s, 'select * from orders where statsu = 1')).toBe('No column called statsu. Did you mean status?'); expect(await says(s, 'select * from orders where status = cancelled')).toBe("Put single quotes around it: 'cancelled'."); expect(await says(s, 'select * from holds')).toBe('ran'); expect(await says(newWeek('e'), 'select * from orders where status = 1')).toMatch(/^No column called status/); expect(await says(newWeek('e'), 'select * from holds')).toMatch(/^(You don't need|No table called) holds/);
 });
+it('a morning is found even if none of its own questions touch a wrong sale', async () => {
+  // This seed once had none: the only customer with a fair question had no sale of one piece since joining.
+  let from: State | undefined; for (let w = 1; w <= 6; w++) { const g = await week(db, 'z0', BOTS['exact join, machine'], from); let s = g.s; const o = growths(s).filter((x) => s.money - x.cost >= 40), p = o[w % Math.max(1, o.length)]; if (p) s = grow(s, p.id); from = nextWeek(s); } expect(from!.phase).toBe('work');
+}, 60000);
 /** How often the machine leaves an order or puts something back, on the first morning of a surprise in the orders and on all others. */
 for (const who of ['average', 'expert']) it(`share of mornings the machine fails: ${who}`, async () => {
   const out: Record<string, { n: number; failed: number }> = {}, add = (k: string, bad: boolean) => { const x = (out[k] ??= { n: 0, failed: 0 }); x.n++; if (bad) x.failed++; };
