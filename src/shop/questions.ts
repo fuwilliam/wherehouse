@@ -1,6 +1,6 @@
 // The second machine. Every open question slip is a row in the table `questions`, and a result with a `slip` column answers them one by one.
 // Everything about that is in here: the table, what counts as an answer, what the machine may say before it runs, the work that's left for the player, and the best query there is.
-import { makeRng } from '../contract'; import type { Result } from '../sql'; import { JOB, RAIL } from './jobs'; import { cell, wantOf, type Slip } from './judge'; import { mix, type Question, type World } from './world'; import { morningOf, openOf, play, type Preview, type State } from './engine';
+import { makeRng } from '../contract'; import type { Result } from '../sql'; import { JOB, RAIL } from './jobs'; import { cell, wantOf, type Slip } from './judge'; import { salesStep } from './clean'; import { mix, type Question, type World } from './world'; import { morningOf, openOf, play, type Preview, type State } from './engine';
 
 // ---- the table
 /** The word in the `asks` column, by kind of slip. It's on the paper too. A kind that isn't here goes by its own name. */
@@ -65,7 +65,7 @@ export function handPay(s: State, slips: Slip[], prize?: number): void { if (ans
 
 // ---- the best query there is
 /** Every branch reads sales through this step, so whatever is wrong with the data gets fixed in one place. */
-export const CLEAN = 'select\n        receipt,\n        customer,\n        item,\n        qty,\n        price,\n        sold\n    from sales';
+export const cleanFor = (met: string[] = []) => salesStep(met, ['receipt', 'customer', 'item', 'qty', 'price', 'sold']), CLEAN = cleanFor();
 const join = (on: string) => `inner join cleaned on questions.about = cleaned.${on}`, text = (x: string) => `cast(${x} as varchar) as answer`;
 /** Steps a branch needs besides `cleaned`. */
 const STEPS: Record<string, string> = {
@@ -103,10 +103,12 @@ const BRANCHES: Record<string, { get: string; from: string; and?: string; end?: 
 };
 /** The kinds this can answer. */
 export const ANSWERS = Object.keys(BRANCHES);
-/** The best query for a machine that knows these kinds: one branch each, joined with `union all`. '' if there are none. */
+/** Clean names are in small letters, so what they're compared to has to be too. */
+const lowered = (sql: string) => sql.replace(/questions\.about = (\w+)\.customer/g, 'lower(questions.about) = $1.customer').replace(/= members\.customer/g, '= lower(members.customer)');
+/** The best query for a machine that knows these kinds: one branch each, joined with `union all`. '' if there are none. `clean` is `cleanFor(s.met)` for someone who knows every surprise so far. */
 export function answerFor(kinds: string[], clean = CLEAN): string {
   const mine = ANSWERS.filter((k) => kinds.includes(k)); if (!mine.length) return ''; const need = new Set(mine.flatMap((k) => BRANCHES[k].steps ?? [])), body = mine.map((k) => { const { get, from, and, end } = BRANCHES[k], asks = `questions.asks = '${ASKS[k]}'`; return `select\n    questions.slip,\n    ${get}\nfrom questions\n${from}\nwhere ${asks}${and ? ` and ${and}` : ''}${end ? `\n${end}` : ''}`; }), steps = Object.keys(STEPS).filter((k) => need.has(k)).map((k) => [k, STEPS[k]]);
-  const all = [...(/\bcleaned\b/.test([...body, ...steps.map((x) => x[1])].join(' ')) ? [['cleaned', clean]] : []), ...steps]; return `${all.length ? `with ${all.map(([k, q]) => `${k} as (\n    ${q}\n)`).join(',\n\n')}\n\n` : ''}${body.join('\n\nunion all\n\n')}`;
+  const small = clean.includes('lower(trim(customer))') ? lowered : (x: string) => x, all = [...(/\bcleaned\b/.test([...body, ...steps.map((x) => x[1])].join(' ')) ? [['cleaned', clean]] : []), ...steps]; return small(`${all.length ? `with ${all.map(([k, q]) => `${k} as (\n    ${q}\n)`).join(',\n\n')}\n\n` : ''}${body.join('\n\nunion all\n\n')}`);
 }
 /** The kinds a query already has a branch for, going by the words it compares `asks` to. */
 export const kindsIn = (sql: string): string[] => ANSWERS.filter((k) => new RegExp(`'${ASKS[k]}'`, 'i').test(sql));
